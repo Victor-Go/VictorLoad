@@ -217,6 +217,15 @@ export const EN = {
     'The download history could not be saved: {error}. Green checks on pages may not update.',
   '保存失败：': 'Could not save: ',
   '刷新失败：': 'Refresh failed: ',
+  '下载分类': 'Download categories',
+  '图片按分类下载': 'Sort images into categories',
+  '视频按分类下载': 'Sort videos into categories',
+  '点下载时多一步选择分类，文件保存到「保存位置」里以分类命名的文件夹': 'Downloading asks for a category and saves into a folder of that name inside the save location',
+  '新分类名称': 'New category name',
+  '添加': 'Add',
+  '还没有分类，添加后下载时才会出现选择菜单。': 'No categories yet. The menu appears once you add one.',
+  '不分类': 'No category',
+  '这个分类已经存在': 'This category already exists',
   '知道了': 'Got it',
 };
 

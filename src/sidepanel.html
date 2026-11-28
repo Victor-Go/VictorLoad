@@ -221,6 +221,32 @@
         </section>
 
         <section class="group">
+          <h3>下载分类</h3>
+          <label class="switchrow">
+            <span><b>图片按分类下载</b><em>点下载时多一步选择分类，文件保存到「保存位置」里以分类命名的文件夹</em></span>
+            <input type="checkbox" class="toggle" data-s="imgCatOn" />
+          </label>
+          <div class="catbox hidden" data-cats="imgCats">
+            <div class="rem-list cat-list"></div>
+            <div class="cat-add">
+              <input class="textinp" type="text" maxlength="60" spellcheck="false" placeholder="新分类名称" aria-label="新分类名称" />
+              <button class="chip2">添加</button>
+            </div>
+          </div>
+          <label class="switchrow">
+            <span><b>视频按分类下载</b><em>点下载时多一步选择分类，文件保存到「保存位置」里以分类命名的文件夹</em></span>
+            <input type="checkbox" class="toggle" data-s="vidCatOn" />
+          </label>
+          <div class="catbox hidden" data-cats="vidCats">
+            <div class="rem-list cat-list"></div>
+            <div class="cat-add">
+              <input class="textinp" type="text" maxlength="60" spellcheck="false" placeholder="新分类名称" aria-label="新分类名称" />
+              <button class="chip2">添加</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="group">
           <h3>已记住的内容类型</h3>
           <div id="remList" class="rem-list"></div>
         </section>

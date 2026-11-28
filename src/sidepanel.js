@@ -14,6 +14,8 @@ import {
   downloadedKeySet,
   historyThumb,
   isNewerVersion,
+  categoryName,
+  categoriesFor,
 } from './shared.js';
 import { videoNotice, siteErrorText, historyNoticeText } from './notices.js';
 
@@ -47,6 +49,7 @@ const pickedQuality = new Map(); // id -> quality index
 const dims = {}; // id -> size measured from the preview image
 const broken = new Set(); // image ids whose preview failed to load: kept out of "Main"
 const dl = new Map(); // id -> {state,pct,msg}
+const lastCategory = new Map(); // id -> category of the last request, for "download anyway"
 const cards = new Map(); // `${kind}:${id}` -> card
 
 let imgMain = new Set();
@@ -204,6 +207,7 @@ function applyState(s) {
 }
 
 function switchTab(kind) {
+  closeCatMenu();
   S.tab = kind;
   saveSettings();
   if (playing) playing.stop();
@@ -524,7 +528,7 @@ function makeVideoCard(first) {
       }
       return;
     }
-    download([{ it: card.item, q: qIndex(card.item) }]);
+    pickThenDownload([{ it: card.item, q: qIndex(card.item) }], btn);
   });
 
   card.update = (it) => {
@@ -743,6 +747,47 @@ async function excludeItems(ids) {
 }
 
 // ---- Downloads ----
+let catMenu = null; // {node, anchor}
+function closeCatMenu() {
+  catMenu?.node.remove();
+  catMenu = null;
+}
+
+/** Download, asking for a category first when categories are on for this kind of item */
+function pickThenDownload(entries, anchor) {
+  const again = catMenu?.anchor === anchor;
+  closeCatMenu();
+  if (!entries.length) return;
+  const cats = categoriesFor(S, entries[0].it.kind); // one tab is listed at a time, so all are of one kind
+  if (!cats.length) return void download(entries);
+  if (again) return; // a second click on the same button just closes the menu
+  const node = h('div', 'catmenu');
+  for (const cat of ['', ...cats]) {
+    const b = h('button', cat ? '' : 'none');
+    b.textContent = cat || T('不分类');
+    b.title = b.textContent;
+    b.onclick = () => {
+      closeCatMenu();
+      download(entries.map((e) => ({ ...e, category: cat })));
+    };
+    node.append(b);
+  }
+  document.body.append(node);
+  // Above the button and right-aligned with it; below when there is no room above
+  const a = anchor.getBoundingClientRect();
+  const x = Math.max(8, Math.min(a.right - node.offsetWidth, innerWidth - node.offsetWidth - 8));
+  const above = a.top - node.offsetHeight - 6;
+  node.style.left = x + 'px';
+  node.style.top = (above >= 8 ? above : a.bottom + 6) + 'px';
+  catMenu = { node, anchor };
+}
+document.addEventListener('mousedown', (e) => {
+  if (catMenu && !catMenu.node.contains(e.target) && !catMenu.anchor.contains(e.target)) closeCatMenu();
+});
+document.addEventListener('keydown', (e) => e.key === 'Escape' && closeCatMenu());
+$('#list').addEventListener('scroll', closeCatMenu, { passive: true });
+window.addEventListener('resize', closeCatMenu);
+
 async function download(entries) {
   if (!entries.length || tabId == null) return;
   if (entries.length > 50 && !confirm(T('将下载 {n} 个文件，继续吗？', { n: entries.length }))) return;
@@ -752,6 +797,7 @@ async function download(entries) {
     return !e.force && (q?.type === 'tab' || (q?.type === 'capture' && (q.cov < 0.98 || q.holes > 0)));
   };
   for (const e of entries) {
+    lastCategory.set(e.it.id, e.category || '');
     const q = e.it.qualities?.[e.q];
     dl.set(e.it.id, isAuto(e) ? { state: 'buffering', pct: Math.round((q.cov || 0) * 100) } : { state: 'queued' });
   }
@@ -766,6 +812,7 @@ async function download(entries) {
         item: { ...e.it, w: e.it.w || dims[e.it.id]?.w || 0, h: e.it.h || dims[e.it.id]?.h || 0 },
         q: e.q,
         force: !!e.force,
+        category: e.category || '',
       })),
     });
     if (res && res.error) throw new Error(res.error);
@@ -797,10 +844,10 @@ $('#dlSel').addEventListener('click', () => {
   const shown = visibleItems();
   const picked = shown.filter(isSel);
   learn(S.tab, picked, shown);
-  download(picked.map((it) => ({ it, q: qIndex(it) })));
+  pickThenDownload(picked.map((it) => ({ it, q: qIndex(it) })), $('#dlSel'));
 });
 $('#dlAll').addEventListener('click', () => {
-  download(visibleItems().map((it) => ({ it, q: qIndex(it) })));
+  pickThenDownload(visibleItems().map((it) => ({ it, q: qIndex(it) })), $('#dlAll'));
 });
 $('#selAll').addEventListener('change', (e) => {
   for (const it of visibleItems()) {
@@ -823,6 +870,7 @@ $$('.chip').forEach((b) =>
 
 // ---- History and settings views ----
 function show(view) {
+  closeCatMenu();
   for (const v of ['Main', 'History', 'Settings']) $('#view' + v).classList.toggle('hidden', v !== view);
   if (view === 'History') renderHistory();
   if (view === 'Settings') renderSettings();
@@ -912,6 +960,7 @@ function renderSettings() {
   for (const sync of dropdowns) sync();
   renderNamePreview();
   renderPathPreview();
+  renderCategories();
   const box = $('#remList');
   box.innerHTML = '';
   let n = 0;
@@ -951,6 +1000,7 @@ $$('[data-s]').forEach((i) =>
       return;
     }
     saveSettings();
+    if (k === 'imgCatOn' || k === 'vidCatOn') renderCategories();
     if (k === 'uiLang') applyLanguage();
     else render();
   }),
@@ -1076,6 +1126,51 @@ function enhanceSelect(native) {
   sync();
 }
 $$('select[data-dd]').forEach(enhanceSelect);
+
+/* Download categories: one list for images, one for videos */
+
+function renderCategories() {
+  for (const box of $$('[data-cats]')) {
+    const key = box.dataset.cats;
+    box.classList.toggle('hidden', !S[key === 'imgCats' ? 'imgCatOn' : 'vidCatOn']);
+    const rows = S[key].map((name) => {
+      const row = h('div', 'r');
+      const label = h('code');
+      label.textContent = name;
+      label.title = name;
+      const del = h('button', '', T('删除'));
+      del.onclick = () => setCategories(key, S[key].filter((x) => x !== name));
+      row.append(label, del);
+      return row;
+    });
+    $('.cat-list', box).replaceChildren(
+      ...(rows.length ? rows : [h('div', 'muted', T('还没有分类，添加后下载时才会出现选择菜单。'))]),
+    );
+  }
+}
+
+function setCategories(key, list) {
+  S[key] = list;
+  saveSettings();
+  renderCategories();
+}
+
+for (const box of $$('[data-cats]')) {
+  const key = box.dataset.cats;
+  const input = $('input', box);
+  const add = () => {
+    const name = categoryName(input.value);
+    if (!name) return;
+    // Folder names are case-insensitive on Windows and macOS
+    if (S[key].some((x) => x.toLowerCase() === name.toLowerCase())) return toast(T('这个分类已经存在'));
+    input.value = '';
+    setCategories(key, [...S[key], name]);
+  };
+  $('.cat-add button', box).addEventListener('click', add);
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.isComposing) add(); // Enter that confirms IME input must not add yet
+  });
+}
 
 /* File name template: presets, placeholder chips and a live example */
 
@@ -1227,7 +1322,7 @@ chrome.runtime.onMessage.addListener((msg) => {
           `${T('有 {holes} 处没能缓冲上。', { holes: msg.holes })}${where}\n${T('保存的文件会缺少这些部分，之后的画面和声音可能不同步。')}\n${T('仍要下载吗？')}`,
         )
       ) {
-        download([{ it, q: qIndex(it), force: true }]);
+        download([{ it, q: qIndex(it), force: true, category: lastCategory.get(it.id) || '' }]);
       }
     }
     // Once the browser has the download, give the button back after a second so it can be clicked again.

@@ -4,6 +4,17 @@ All notable changes to VictorLoad are listed here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [1.0.10]
+
+### Added
+
+- Optional download categories (Settings → "Download categories", off by default), with separate lists for images and videos. The download button in the panel and the blue arrow on the page then ask for a category (or "No category") and save into a folder of that name inside the save location. This also applies to YouTube recordings.
+
+### Fixed
+
+- On X, the blue arrow / green check was missing on pictures that are only partly visible, such as the second picture of a multi-picture post. The badge now sits in the corner of the visible part (this applies to any site that crops pictures).
+- On X, images are now named after their tweet, like videos, instead of after the tab title of the page you downloaded them from ("Home / X").
+
 ## [1.0.9]
 
 ### Added

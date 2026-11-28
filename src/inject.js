@@ -14,6 +14,13 @@
     window.postMessage({ __victorload: 1, kind: 'tw-video', item }, '*');
   }
 
+  function postTweet({ tweetId, user, text }) {
+    const k = 'tweet:' + tweetId;
+    if (sent.has(k)) return;
+    sent.add(k);
+    window.postMessage({ __victorload: 1, kind: 'tw-tweet', tweet: { id: tweetId, user, text } }, '*');
+  }
+
   function walk(o, ctx, depth) {
     if (!o || typeof o !== 'object' || depth > 40) return;
     if (Array.isArray(o)) {
@@ -28,6 +35,8 @@
         text: o.legacy.full_text || '',
         user: user?.core?.screen_name || user?.legacy?.screen_name || '',
       };
+      // Names the tweet's images (videos carry their own copy)
+      if (o.legacy.extended_entities) postTweet(c);
     }
     if (o.video_info && Array.isArray(o.video_info.variants) && o.media_url_https) {
       const variants = o.video_info.variants

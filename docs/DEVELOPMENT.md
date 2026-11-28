@@ -50,6 +50,7 @@ Serve the repository root (for example `python -m http.server 8765`) and open:
 | --- | --- |
 | `dev/preview.html` | Renders the side panel with mock data (`?lang=en`, `?tab=image`; add `&stress=64` for mixed-aspect image/video grid checks at 1–8 columns; run `__push()` in the console to simulate a new video) |
 | `dev/layout-test.html` | Runs browser layout checks: image/video columns 1–8, 64 mixed-aspect items, short viewports, equal card dimensions, scrolling and single-item width limits |
+| `dev/badge-test.html` | Runs `src/content.js` against clipped pictures: badge placement and the category menu. Read `window.__result` |
 | `dev/showcase.html` | The three-site screenshot used in the README (`?lang=en` / `?lang=zh`, `&zoom=0.5` in a 660×390 viewport on a 2× screen) |
 | `dev/flat-test.html` | Records real H.264 + AAC, feeds it to `src/mse.js` in random chunks, builds an MP4 and plays it back. Read `window.__result` |
 | `dev/gap-test.html` | Gap detection and auto download (`?mode=stuck` for the unfillable case). Read `window.__result` |

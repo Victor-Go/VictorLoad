@@ -121,11 +121,60 @@
     return undefined;
   }
 
+  /** The name of a tweet's media: "@user first words of the tweet" */
+  function tweetTitle(user, text, id) {
+    const t = (text || '')
+      .replace(/https?:\/\/t\.co\/\w+/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 60);
+    return `${user ? '@' + user + ' ' : ''}${t || 'tweet ' + id}`.trim();
+  }
+
+  const statusOf = (href) => (href || '').match(/^(?:https?:\/\/[^/]+)?\/([^/]+)\/status\/(\d+)/);
+  const TW_TEXT = '[data-testid="tweetText"], [dir="auto"][lang]';
+
+  /** The tweet an <article> shows: the link behind its timestamp, else (layouts without one) its first status link */
+  const articleStatus = (art) =>
+    statusOf(
+      (art?.querySelector('a[href*="/status/"] time')?.closest('a') || art?.querySelector('a[href*="/status/"]'))
+        ?.getAttribute('href'),
+    );
+
+  /**
+   * The title of the tweet an image belongs to, so a download from the timeline is named like one made
+   * on the tweet's own page. '' when the image is not part of a tweet.
+   */
+  function twImageTitle(img, url) {
+    if (!/pbs\.twimg\.com\/(media|card_img|ext_tw_video_thumb|amplify_video_thumb|tweet_video_thumb)\//.test(url))
+      return '';
+    const art = img.closest('article');
+    let m = null;
+    if (art) {
+      // The nearest status link: the image sits inside it, or (carousel slides) next to it
+      for (let e = img; e && e !== art && !m; e = e.parentElement) {
+        const a = e.matches('a[href*="/status/"]') ? e : e.querySelector('a[href*="/status/"]');
+        m = statusOf(a?.getAttribute('href'));
+      }
+      m ||= articleStatus(art);
+    } else m = statusOf(location.pathname); // photo viewer: the address names the tweet
+    if (!m) return '';
+    const [, user, id] = m;
+    const known = twTweets.get(id);
+    if (known) return tweetTitle(known.user || user, known.text, id);
+    // No API data (e.g. the page was rendered by the server): read the text off the tweet itself.
+    // Only when the article is that tweet, so a quoted picture does not get the quoting tweet's text.
+    const own = art || [...document.querySelectorAll('article')].find((a) => articleStatus(a)?.[2] === id);
+    const text = articleStatus(own)?.[2] === id ? own.querySelector(TW_TEXT)?.textContent : '';
+    return tweetTitle(user, text, id);
+  }
+
   // ---- Scanning ----
   let badgeCandidates = []; // [{el, keys, quick}], used for the badges; quick = may get the one-click download arrow
   let downKeys = new Set();
   let settings = { showBadge: true, pageDlBtn: true };
   const twItems = new Map(); // Twitter videos (from the MAIN-world hook)
+  const twTweets = new Map(); // tweet id -> {user, text} (from the MAIN-world hook), names the tweet's images
   let mseStatus = null; // YouTube segment-capture status (from mse.js)
   let lastPayload = '';
   let scanTimer = null;
@@ -145,7 +194,9 @@
       const keys = [normKey(url), normKey(thumb)].filter(Boolean);
       const inChrome = !!el.closest('nav,header,footer,aside,[role="navigation"],[role="banner"],[role="contentinfo"]');
       const siteMain = twitterSiteMain(el, full);
+      const title = IS_TW ? twImageTitle(el, url) : '';
       out.push({
+        ...(title ? { title, source: 'site' } : {}),
         url,
         thumb: thumb || url,
         w: 0,
@@ -161,6 +212,7 @@
       // The still frame of an X video (media grid, search results) stands for the video: tie it to the video's
       // keys so the check shows once the video is downloaded and the arrow downloads the video, not the jpg.
       let badgeKeys = keys;
+      let kind = 'image';
       let quick = !IS_YT && !inChrome && siteMain !== false && r.width >= 150 && r.height >= 150;
       if (IS_TW && /video_thumb\//.test(full)) {
         const tid = el
@@ -170,8 +222,9 @@
         const vids = [...twItems.values()].filter((it) => tid && it.tweetId === tid);
         badgeKeys = [...keys, ...vids.flatMap((it) => ['tw-vid:' + it.id, normKey(it.thumb)])];
         if (!vids.length) quick = false; // the video is not known (yet): nothing but the still frame to fetch
+        else kind = 'video';
       }
-      badgeCandidates.push({ el, keys: badgeKeys, quick });
+      badgeCandidates.push({ el, keys: badgeKeys, quick, kind });
     };
 
     for (const img of document.images) {
@@ -249,7 +302,7 @@
       if (IS_PAGE_SITE && r.width >= 200) keys.push(pageKeyOf(location.href));
       if (!srcs.length) {
         // A video without a direct address (blob:, YouTube) has nothing to fetch, except where the background extracts it
-        if (keys.length) badgeCandidates.push({ el: v, keys, quick: IS_PAGE_SITE && !IS_YT && r.width >= 200 });
+        if (keys.length) badgeCandidates.push({ el: v, keys, quick: IS_PAGE_SITE && !IS_YT && r.width >= 200, kind: 'video' });
         continue;
       }
       const vh = v.videoHeight || 0;
@@ -268,7 +321,7 @@
         };
       });
       for (const q of qualities) keys.push(normKey(q.url));
-      badgeCandidates.push({ el: v, keys, quick: !IS_YT && r.width >= 200 });
+      badgeCandidates.push({ el: v, keys, quick: !IS_YT && r.width >= 200, kind: 'video' });
       out.push({
         source: 'dom',
         title: cleanTitle(),
@@ -312,16 +365,11 @@
       }));
       const el = posters.get(tk);
       const keys = ['tw-vid:' + it.id, tk];
-      if (el) badgeCandidates.push({ el, keys, quick: true });
-      const text = (it.text || '')
-        .replace(/https?:\/\/t\.co\/\w+/g, '')
-        .replace(/\s+/g, ' ')
-        .trim()
-        .slice(0, 60);
+      if (el) badgeCandidates.push({ el, keys, quick: true, kind: 'video' });
       out.push({
         key: 'tw-vid:' + it.id,
         source: 'site',
-        title: `${it.user ? '@' + it.user + ' ' : ''}${text || 'tweet ' + it.tweetId}`.trim(),
+        title: tweetTitle(it.user, it.text, it.tweetId),
         thumb: it.thumb,
         w: it.w,
         h: it.h,
@@ -441,7 +489,8 @@
   // ---- Page badges: a green check on downloaded items, a blue download arrow on the rest ----
   let host = null;
   let layer = null;
-  let badges = []; // {el, node, mode: 'done' | 'dl', keys}
+  let badges = []; // {el, node, mode: 'done' | 'dl', keys, kind}
+  let menu = null; // open category menu: {b, node, at}
 
   const CHECK_SVG =
     '<svg viewBox="0 0 12 12" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.2 6.4l2.6 2.6 5-5.6"/></svg>';
@@ -462,12 +511,76 @@
       .b.dl:hover{background:#1d4ed8}
       .b.busy{opacity:.55;pointer-events:none}
       .b.fail{background:#dc2626}
+      .m{position:fixed;left:0;top:0;box-sizing:border-box;min-width:120px;max-width:220px;max-height:250px;overflow-y:auto;
+         overscroll-behavior:contain;scrollbar-width:thin;padding:4px;border-radius:10px;background:#fff;color:#16181d;
+         pointer-events:auto;box-shadow:0 8px 24px rgba(0,0,0,.35),0 0 0 1px rgba(0,0,0,.08);font:13px/1.4 system-ui,sans-serif}
+      .m button{display:block;width:100%;border:0;background:none;color:inherit;font:inherit;text-align:left;padding:6px 10px;
+         border-radius:6px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+      .m button.none{opacity:.7}
+      .m button:hover,.m button:focus-visible{background:#2563eb;color:#fff;opacity:1}
+      @media (prefers-color-scheme:dark){.m{background:#1f232b;color:#eceef3;color-scheme:dark}}
     </style><div id="l"></div>`;
     layer = root.getElementById('l');
     (document.documentElement || document.body).appendChild(host);
   }
 
-  function startQuickDownload(b) {
+  // Keep clicks away from the page (a video or tweet underneath would react to them)
+  function isolate(node) {
+    for (const ev of ['mousedown', 'mouseup', 'pointerdown', 'pointerup', 'click', 'dblclick'])
+      node.addEventListener(ev, (e) => e.stopPropagation());
+  }
+
+  function closeMenu() {
+    menu?.node.remove();
+    menu = null;
+  }
+
+  function openMenu(b, cats, noneLabel) {
+    closeMenu();
+    const node = document.createElement('div');
+    node.className = 'm';
+    isolate(node);
+    for (const cat of ['', ...cats]) {
+      const item = document.createElement('button');
+      item.textContent = cat || noneLabel;
+      item.title = item.textContent;
+      if (!cat) item.className = 'none';
+      item.addEventListener('click', (e) => {
+        e.preventDefault();
+        closeMenu();
+        startQuickDownload(b, cat);
+      });
+      node.appendChild(item);
+    }
+    layer.parentNode.appendChild(node);
+    // Above the arrow and right-aligned with it; below when there is no room above
+    const a = b.node.getBoundingClientRect();
+    const w = node.offsetWidth;
+    const tall = node.offsetHeight;
+    const x = Math.max(4, Math.min(a.right - w, innerWidth - w - 4));
+    const y = a.top - tall - 4 >= 4 ? a.top - tall - 4 : Math.max(4, Math.min(a.bottom + 4, innerHeight - tall - 4));
+    node.style.transform = `translate(${Math.round(x)}px,${Math.round(y)}px)`;
+    menu = { b, node, at: b.node.style.transform };
+  }
+
+  /** The arrow was clicked: download right away, or ask for a category first when that is turned on */
+  function onArrow(b) {
+    if (menu?.b === b) return closeMenu();
+    closeMenu();
+    const [on, list] = b.kind === 'image' ? ['imgCatOn', 'imgCats'] : ['vidCatOn', 'vidCats'];
+    if (b.node.classList.contains('busy') || !settings[on] || !settings[list]?.length) return startQuickDownload(b);
+    try {
+      // The background answers with the names and the translated "no category" label
+      chrome.runtime.sendMessage({ type: 'cat-menu', kind: b.kind }, (res) => {
+        if (chrome.runtime.lastError || !res?.cats?.length) return startQuickDownload(b);
+        openMenu(b, res.cats, res.none);
+      });
+    } catch {
+      startQuickDownload(b); // the extension was reloaded: this marks the arrow as failed
+    }
+  }
+
+  function startQuickDownload(b, category = '') {
     if (b.node.classList.contains('busy')) return;
     b.node.classList.remove('fail');
     b.node.classList.add('busy');
@@ -480,7 +593,7 @@
     };
     try {
       // The background downloads the highest quality through the same path as the panel's buttons
-      chrome.runtime.sendMessage({ type: 'quick-download', keys: b.keys }, (res) => {
+      chrome.runtime.sendMessage({ type: 'quick-download', keys: b.keys, category }, (res) => {
         if (chrome.runtime.lastError) return done(false);
         done(!!res?.ok);
       });
@@ -496,7 +609,7 @@
       if (c.keys.some((k) => downKeys.has(k))) {
         if (settings.showBadge) want.set(c.el, { mode: 'done', keys: c.keys });
       } else if (settings.pageDlBtn && c.quick && c.keys.length && !want.has(c.el)) {
-        want.set(c.el, { mode: 'dl', keys: c.keys });
+        want.set(c.el, { mode: 'dl', keys: c.keys, kind: c.kind });
       }
     }
     // Remove badges that are no longer needed (or changed from arrow to check)
@@ -504,8 +617,10 @@
       const w = want.get(b.el);
       if (w && w.mode === b.mode && b.el.isConnected) {
         b.keys = w.keys;
+        b.kind = w.kind;
         return true;
       }
+      if (menu?.b === b) closeMenu();
       b.node.remove();
       return false;
     });
@@ -515,16 +630,13 @@
       const node = document.createElement('div');
       node.className = w.mode === 'dl' ? 'b dl' : 'b';
       node.innerHTML = w.mode === 'dl' ? ARROW_SVG : CHECK_SVG;
-      const b = { el, node, mode: w.mode, keys: w.keys };
+      const b = { el, node, mode: w.mode, keys: w.keys, kind: w.kind };
       if (w.mode === 'dl') {
         node.title = 'VictorLoad';
-        // Keep the click away from the page (a video or tweet underneath would react to it)
-        for (const ev of ['mousedown', 'mouseup', 'pointerdown', 'pointerup', 'dblclick'])
-          node.addEventListener(ev, (e) => e.stopPropagation());
+        isolate(node);
         node.addEventListener('click', (e) => {
           e.preventDefault();
-          e.stopPropagation();
-          startQuickDownload(b);
+          onArrow(b);
         });
       }
       layer.appendChild(node);
@@ -541,6 +653,7 @@
   function isOnTop(el, x, y) {
     const hit = document.elementFromPoint(Math.max(0, x), Math.max(0, y));
     if (!hit) return false;
+    if (hit === host) return true; // our own category menu or another badge
     if (hit === el || el.contains(hit) || hit.contains(el)) return true;
     let a = hit.parentElement;
     while (a && !a.contains(el)) a = a.parentElement;
@@ -548,6 +661,38 @@
     const ar = a.getBoundingClientRect();
     const er = el.getBoundingClientRect();
     return ar.width * ar.height <= er.width * er.height * 2.5;
+  }
+
+  /**
+   * The part of the element that can actually be seen: its box cut down by the window and by every ancestor
+   * that clips (a carousel that shows only part of a picture, a cropped tall image).
+   */
+  function visibleRect(el, r) {
+    let left = Math.max(r.left, 0);
+    let top = Math.max(r.top, 0);
+    let right = Math.min(r.right, innerWidth);
+    let bottom = Math.min(r.bottom, innerHeight);
+    let position = getComputedStyle(el).position;
+    for (let p = el.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
+      if (position === 'fixed') break;
+      const s = getComputedStyle(p);
+      // An absolutely positioned box is not clipped by ancestors that are not positioned themselves
+      if (position === 'absolute' && s.position === 'static') continue;
+      position = s.position;
+      const clipX = s.overflowX !== 'visible';
+      const clipY = s.overflowY !== 'visible';
+      if (!clipX && !clipY) continue;
+      const c = p.getBoundingClientRect();
+      if (clipX) {
+        left = Math.max(left, c.left);
+        right = Math.min(right, c.right);
+      }
+      if (clipY) {
+        top = Math.max(top, c.top);
+        bottom = Math.min(bottom, c.bottom);
+      }
+    }
+    return { left, top, right, bottom };
   }
 
   function positionBadges() {
@@ -562,14 +707,33 @@
         r.right > 0 &&
         r.top < innerHeight &&
         r.left < innerWidth;
-      const x = Math.min(r.right, innerWidth) - 15 - 5;
-      const y = Math.min(r.bottom, innerHeight) - 15 - 5;
+      let x = 0;
+      let y = 0;
+      if (vis) {
+        const v = visibleRect(b.el, r);
+        vis = v.right - v.left >= 24 && v.bottom - v.top >= 24; // enough showing to hold a badge
+        x = v.right - 15 - 5;
+        y = v.bottom - 15 - 5;
+      }
       // Probe 3px up-left of the badge: our own arrow sits at (x, y) and must not be what we hit
       if (vis && !isOnTop(b.el, x - 3, y - 3)) vis = false;
       b.node.style.display = vis ? 'flex' : 'none';
       if (vis) b.node.style.transform = `translate(${Math.round(x)}px,${Math.round(y)}px)`;
     }
+    // The menu belongs to its arrow: it goes when the arrow moves away or disappears
+    if (menu && (menu.b.node.style.display === 'none' || menu.b.node.style.transform !== menu.at)) closeMenu();
   }
+
+  document.addEventListener(
+    'pointerdown',
+    (e) => {
+      const path = e.composedPath();
+      // Events from inside the shadow root are retargeted to the host; the menu and arrows stop their own
+      if (menu && !path.includes(host)) closeMenu();
+    },
+    true,
+  );
+  document.addEventListener('keydown', (e) => e.key === 'Escape' && closeMenu(), true);
 
   // ---- Events ----
   const pendingControls = new Map();
@@ -585,6 +749,9 @@
     } else if (e.data.kind === 'tw-video') {
       const it = e.data.item;
       twItems.set(it.id, it);
+      queueScan(200);
+    } else if (e.data.kind === 'tw-tweet') {
+      twTweets.set(e.data.tweet.id, e.data.tweet);
       queueScan(200);
     } else if (e.data.kind === 'mse-status') {
       mseStatus = e.data.status;

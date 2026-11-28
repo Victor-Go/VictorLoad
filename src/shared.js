@@ -30,6 +30,12 @@ export const DEFAULTS = {
   uiLang: 'auto',
   // Where the UI opens: 'sidepanel' (docked, live) or 'popup' (floating, closes on blur)
   uiMode: 'sidepanel',
+  // Optional download categories, set up separately for images and videos. When on, a download asks for one
+  // and saves into a folder of that name inside the save folder.
+  imgCatOn: false,
+  vidCatOn: false,
+  imgCats: [],
+  vidCats: [],
   // UI memory
   tab: 'video',
   imgMode: 'main',
@@ -281,6 +287,18 @@ export function expandSavePath(tpl, vars = {}, now = new Date()) {
     .map((x) => safeName(x, 100))
     .filter((x) => x && x !== '.' && x !== '..');
   return segs.length ? segs.join('/') + '/' : '';
+}
+
+/** A category name as a folder name; '' when nothing usable is left */
+export function categoryName(s) {
+  const n = safeName(String(s || ''), 60);
+  return n === '.' || n === '..' ? '' : n;
+}
+
+/** The categories a download of this kind ('image' | 'video') offers; none when the feature is off */
+export function categoriesFor(S, kind) {
+  const [on, list] = kind === 'image' ? [S.imgCatOn, S.imgCats] : [S.vidCatOn, S.vidCats];
+  return on && Array.isArray(list) ? list.filter((c) => c && categoryName(c) === c) : [];
 }
 
 export function maxHeight(it) {

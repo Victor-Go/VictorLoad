@@ -15,6 +15,7 @@ import {
   compactHistoryRecord,
   isHistoryQuotaError,
   isNewerVersion,
+  categoriesFor,
 } from './shared.js';
 import { T, setLang } from './i18n.js';
 import { siteOf, extractSite, hasVideoExtractor } from './sites.js';
@@ -29,7 +30,7 @@ let loaded = null;
 
 function load() {
   return (loaded ||= (async () => {
-    const s = await chrome.storage.session.get(['tabsState', 'pending', 'captureJobs', 'hlsJobs', 'dlTabs']);
+    const s = await chrome.storage.session.get(['tabsState', 'pending', 'captureJobs', 'hlsJobs', 'dlTabs', 'capDirs']);
     for (const [k, v] of Object.entries(s.tabsState || {})) {
       tabs.set(+k, { frames: {}, sizes: {}, netImgs: {}, net: {}, site: null, pageUrl: '', title: '', ...v });
     }
@@ -37,6 +38,7 @@ function load() {
     for (const [k, v] of Object.entries(s.hlsJobs || {})) jobs.set(k, v);
     for (const [k, v] of Object.entries(s.captureJobs || {})) captureJobs.set(k, v);
     for (const [k, v] of Object.entries(s.dlTabs || {})) dlTabs.set(k, v);
+    for (const [k, v] of Object.entries(s.capDirs || {})) capDirs.set(k, v);
     const { history = [] } = await chrome.storage.local.get('history');
     rebuildDk(history);
   })());
@@ -228,6 +230,7 @@ function buildState(tabId) {
       inChrome: false,
       keys: [k],
       net: true,
+      ...(t.imgTitles?.has(k) ? { title: t.imgTitles.get(k), source: 'site' } : {}),
     });
   }
 
@@ -336,12 +339,15 @@ async function onScan(msg, sender) {
       t.site = null;
       t.title = '';
       t.excluded = null;
+      t.imgTitles = null;
     }
     t.pageUrl = msg.pageUrl || t.pageUrl;
     t.title = msg.title || t.title;
     if (changed || !t.site) maybeExtract(tabId, t);
   }
   t.frames[sender.frameId] = { images: msg.images || [], videos: msg.videos || [], site: msg.site || [] };
+  // Kept for pictures that leave the page (X drops them as you scroll) but stay listed from network requests
+  for (const im of msg.images || []) if (im.title) (t.imgTitles ||= new Map()).set(normKey(im.url), im.title);
   schedule(tabId);
   return { down: (msg.keys || []).filter((k) => downloadedKeys.has(keyHash(k))) };
 }
@@ -376,7 +382,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         await handleDownload(msg.tabId, msg.entries);
         return { ok: true };
       case 'quick-download':
-        return quickDownload(sender.tab?.id, msg.keys);
+        return quickDownload(sender.tab?.id, msg.keys, msg.category);
+      case 'cat-menu': {
+        const S = await getSettings();
+        setLang(S.uiLang);
+        return { cats: categoriesFor(S, msg.kind), none: T('不分类') };
+      }
       case 'exclude': {
         // Hide cards from this page's list until the page is reloaded. Not persisted on purpose.
         const t = tabOf(msg.tabId);
@@ -463,6 +474,7 @@ chrome.webNavigation.onCommitted.addListener((d) => {
     t.site = null;
     t.needsReload = false; // a new document runs the scripts of the current mode
     t.excluded = null; // a reload (or any new document) brings every item back
+    t.imgTitles = null;
     t.pageUrl = d.url;
     t.title = '';
     maybeExtract(d.tabId, t);
@@ -709,7 +721,7 @@ const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(
  * The blue arrow in the page: find the item behind the badge and download its best quality through the
  * regular download path (handleDownload), exactly as the panel's button would.
  */
-async function quickDownload(tabId, keys) {
+async function quickDownload(tabId, keys, category) {
   if (tabId == null) return { ok: false };
   const want = new Set(keys || []);
   const st = buildState(tabId);
@@ -721,7 +733,7 @@ async function quickDownload(tabId, keys) {
     q = (item.qualities || []).findIndex((x) => !x.error && x.type !== 'capture');
     if (q < 0) return { ok: false, error: 'no direct quality' };
   }
-  await handleDownload(tabId, [{ item, q, force: false }]);
+  await handleDownload(tabId, [{ item, q, force: false, category }]);
   return { ok: true };
 }
 
@@ -743,7 +755,7 @@ async function handleDownload(tabId, entries) {
   tabTitle = tabTitle.replace(/^\(\d+\)\s*/, '');
   for (const e of entries) {
     try {
-      await downloadOne(S, host, pageUrl, e.item, e.q | 0, tabId, tabTitle, !!e.force);
+      await downloadOne(S, host, pageUrl, e.item, e.q | 0, tabId, tabTitle, !!e.force, e.category);
     } catch (err) {
       emit({ type: 'dl', id: e.item.id, state: 'error', msg: String(err.message || err) });
     }
@@ -1034,8 +1046,10 @@ function cardTitle(item, tabTitle) {
   return (item.source === 'site' && item.title) || tabTitle;
 }
 
-async function downloadOne(S, host, pageUrl, item, qi, tabId, tabTitle, force) {
-  const dir = expandSavePath(S.savePath, { site: host });
+async function downloadOne(S, host, pageUrl, item, qi, tabId, tabTitle, force, category) {
+  // Only a category that is currently set up for this kind of item becomes a folder
+  const cat = categoriesFor(S, item.kind).includes(category) ? category : '';
+  const dir = expandSavePath(S.savePath, { site: host }) + (cat ? cat + '/' : '');
   const id = item.id;
 
   if (item.kind === 'image') {
@@ -1087,6 +1101,9 @@ async function downloadOne(S, host, pageUrl, item, qi, tabId, tabTitle, force) {
     q: q.label || '',
     keys: recordKeys(item, q),
   };
+
+  // YouTube recordings are saved by the page itself; remember where this one belongs
+  if (q.type === 'tab' || q.type === 'capture') setCapDir(base, cat ? dir : '');
 
   if (q.type === 'tab') {
     await downloadInTab(tabId, item, q, base, record, force);
@@ -1143,9 +1160,40 @@ async function downloadOne(S, host, pageUrl, item, qi, tabId, tabTitle, force) {
 // cMR4HzL7OBPZ6aZW.mp4 on X. onDeterminingFilename re-asserts ours.
 const expectedNames = new Map();
 
+// A page can only name a file, not choose a folder, so YouTube recordings with a category are moved here
+const capDirs = new Map(); // file name without extension -> folder
+const CAP_DIRS_MAX = 100;
+function setCapDir(base, dir) {
+  if (!dir && !capDirs.has(base)) return;
+  capDirs.delete(base);
+  if (dir) capDirs.set(base, dir);
+  while (capDirs.size > CAP_DIRS_MAX) capDirs.delete(capDirs.keys().next().value);
+  chrome.storage.session
+    .set({ capDirs: Object.fromEntries(capDirs) })
+    .catch((e) => console.warn('[VictorLoad] could not save the category folders', e));
+}
+
+/** Folder for a file the page saved: name.mp4, or name.video.webm + name.audio.webm when the two stay separate */
+function capDirOf(name) {
+  const stem = name.replace(/\.\w+$/, '');
+  return capDirs.get(stem) || capDirs.get(stem.replace(/\.(video|audio)$/, ''));
+}
+
 chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
   const f = expectedNames.get(item.url) || expectedNames.get(item.finalUrl);
-  if (f) suggest({ filename: f, conflictAction: 'uniquify' });
+  if (f) return void suggest({ filename: f, conflictAction: 'uniquify' });
+  if (!/^blob:https:\/\/([\w-]+\.)*youtube\.com\//.test(item.url)) return;
+  load()
+    .then(() => {
+      const name = String(item.filename || '').split(/[\\/]/).pop();
+      const dir = capDirOf(name);
+      suggest(dir ? { filename: dir + name, conflictAction: 'uniquify' } : undefined);
+    })
+    .catch((e) => {
+      console.warn('[VictorLoad] could not place the file in its folder', e);
+      suggest();
+    });
+  return true; // suggest() is called later
 });
 
 /** Last resort for "Invalid filename": keep only letters, digits and basic punctuation, or fall back to a plain name */

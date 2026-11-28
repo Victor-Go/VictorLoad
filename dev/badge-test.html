@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>VictorLoad page badge test</title>
+    <style>
+      body { margin: 20px; font: 13px system-ui, sans-serif; }
+      /* Like X's multi-picture posts: a horizontal strip that shows only part of the second picture */
+      .carousel { width: 520px; display: flex; gap: 6px; overflow: auto; scrollbar-width: none; }
+      .carousel > div { flex: none; overflow: hidden; position: relative; }
+      /* A picture taller than the box that crops it */
+      .crop { margin-top: 16px; width: 300px; height: 200px; overflow: hidden; }
+      img { display: block; }
+    </style>
+  </head>
+  <body>
+    <div class="carousel">
+      <div><img id="a" width="340" height="300" /></div>
+      <div><img id="b" width="260" height="300" /></div>
+    </div>
+    <div class="crop"><img id="c" width="300" height="600" /></div>
+    <pre id="out">running…</pre>
+    <script>
+      // The content script with a stand-in for the extension APIs. Results in window.__result.
+      const sent = [];
+      const settings = { imgCatOn: true, imgCats: Array.from({ length: 20 }, (_, i) => '分类 ' + (i + 1)) };
+      window.chrome = {
+        runtime: {
+          lastError: null,
+          sendMessage(msg, cb) {
+            sent.push(msg);
+            if (msg.type === 'cat-menu') cb({ cats: settings.imgCats, none: '不分类' });
+            else cb && cb({ ok: true, down: [] });
+          },
+          onMessage: { addListener() {} },
+        },
+        storage: {
+          local: { get: async () => ({ settings }) },
+          onChanged: { addListener() {} },
+        },
+      };
+      for (const img of document.images) {
+        const c = document.createElement('canvas');
+        c.width = img.width;
+        c.height = img.height;
+        const g = c.getContext('2d');
+        g.fillStyle = '#556';
+        g.fillRect(0, 0, c.width, c.height);
+        g.fillStyle = '#fff';
+        g.fillText(img.id, 10, 20);
+        img.src = c.toDataURL('image/png') + '#' + img.id;
+      }
+    </script>
+    <script src="../src/content.js"></script>
+    <script>
+      setTimeout(() => {
+        const root = document.getElementById('__victorload_badges').shadowRoot;
+        const arrows = [...root.querySelectorAll('.b.dl')].filter((n) => n.style.display !== 'none');
+        const at = arrows.map((n) => n.getBoundingClientRect());
+        const strip = document.querySelector('.carousel').getBoundingClientRect();
+        const crop = document.querySelector('.crop').getBoundingClientRect();
+        const result = {
+          arrows: arrows.length,
+          secondInsideStrip: at[1].right <= strip.right && at[1].right >= strip.right - 8,
+          croppedInsideBox: at[2].bottom <= crop.bottom && at[2].bottom >= crop.bottom - 8,
+        };
+        arrows[1].click();
+        const menu = root.querySelector('.m');
+        result.menuItems = menu.querySelectorAll('button').length;
+        result.menuHeight = menu.offsetHeight;
+        result.menuScrolls = menu.scrollHeight > menu.clientHeight;
+        result.noDownloadYet = !sent.some((m) => m.type === 'quick-download');
+        menu.querySelectorAll('button')[3].click();
+        result.category = sent.find((m) => m.type === 'quick-download')?.category;
+        result.menuClosed = !root.querySelector('.m');
+        arrows[0].click(); // leave a menu open for a look at it
+        window.__result = result;
+        document.getElementById('out').textContent = JSON.stringify(result, null, 2);
+      }, 600);
+    </script>
+  </body>
+</html>

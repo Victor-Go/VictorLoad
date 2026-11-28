@@ -215,6 +215,15 @@ export const FR = {
     'L’historique des téléchargements n’a pas pu être enregistré : {error}. Les coches vertes sur les pages risquent de ne pas se mettre à jour.',
   '保存失败：': 'Enregistrement impossible : ',
   '刷新失败：': 'Échec de l’actualisation : ',
+  '下载分类': 'Catégories de téléchargement',
+  '图片按分类下载': 'Classer les images par catégorie',
+  '视频按分类下载': 'Classer les vidéos par catégorie',
+  '点下载时多一步选择分类，文件保存到「保存位置」里以分类命名的文件夹': 'Le téléchargement demande une catégorie et enregistre dans un dossier de ce nom à l’emplacement d’enregistrement',
+  '新分类名称': 'Nom de la nouvelle catégorie',
+  '添加': 'Ajouter',
+  '还没有分类，添加后下载时才会出现选择菜单。': 'Aucune catégorie. Le menu apparaît dès que vous en ajoutez une.',
+  '不分类': 'Sans catégorie',
+  '这个分类已经存在': 'Cette catégorie existe déjà',
   '知道了': 'Compris',
 };
 

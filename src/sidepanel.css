@@ -304,3 +304,13 @@ html.popup, html.popup body { width: 400px; height: 600px; overflow: hidden; }
 .ytmode .hint { margin: 6px 0 0; }
 .vbody.has-note { height: 152px; grid-template-rows: 20px 36px 36px 16px; }
 .vnote { margin: 0 2px; font-size: 12px; line-height: 16px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---- Download categories ---- */
+.catmenu { position: fixed; z-index: 40; min-width: 140px; max-width: calc(100% - 16px); max-height: 250px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 4px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 8px 24px rgba(16, 24, 40, .22); }
+.catmenu button { display: block; width: 100%; text-align: left; padding: 7px 10px; border-radius: 8px; font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.catmenu button:hover { background: var(--sunken); }
+.catmenu button.none { color: var(--muted); }
+.catbox { padding-bottom: 8px; }
+.cat-add { display: flex; gap: 8px; align-items: center; }
+.cat-add .textinp { flex: 1; min-width: 0; font-family: inherit; }
+.cat-add .chip2 { flex: none; }
