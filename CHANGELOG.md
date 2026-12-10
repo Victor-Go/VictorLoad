@@ -4,6 +4,14 @@ All notable changes to VictorLoad are listed here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [1.0.11]
+
+### Fixed
+
+- Pages whose player has an empty source (such as Pornhub) listed the page itself as a video, and downloading it saved an `.htm` file.
+- The page arrow on a streaming player now downloads the HLS stream the page loaded.
+- On X, pictures in a post you swipe through sideways had no download arrow.
+
 ## [1.0.10]
 
 ### Added

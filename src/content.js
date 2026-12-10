@@ -16,6 +16,8 @@
 
   // ---- Utilities ----
   const abs = (u) => {
+    // An empty address would resolve to the page itself
+    if (!u) return '';
     try {
       return new URL(u, document.baseURI).href;
     } catch {
@@ -192,8 +194,11 @@
       const r = el.getBoundingClientRect();
       const url = IS_TW ? upgradeTwitter(full) : full;
       const keys = [normKey(url), normKey(thumb)].filter(Boolean);
-      const inChrome = !!el.closest('nav,header,footer,aside,[role="navigation"],[role="banner"],[role="contentinfo"]');
       const siteMain = twitterSiteMain(el, full);
+      // A tweet's picture is content even inside a <nav>, which X uses for its sideways strip of pictures
+      const inChrome =
+        siteMain !== true &&
+        !!el.closest('nav,header,footer,aside,[role="navigation"],[role="banner"],[role="contentinfo"]');
       const title = IS_TW ? twImageTitle(el, url) : '';
       out.push({
         ...(title ? { title, source: 'site' } : {}),
@@ -228,7 +233,8 @@
     };
 
     for (const img of document.images) {
-      let src = img.currentSrc || img.src || '';
+      // The attribute, not img.src: for src="" the property gives the page's own address
+      let src = img.currentSrc || img.getAttribute('src') || '';
       if (!src || src.startsWith('data:image/gif;base64,R0lGOD') || (src.startsWith('data:') && src.length < 3000)) {
         src =
           abs(
@@ -287,7 +293,9 @@
         if (!a || /^(blob:|mediastream:|data:)/.test(a)) return;
         if (!srcs.some((s) => s.url === a)) srcs.push({ url: a, label, hint });
       };
-      add(v.currentSrc || v.src, '', 0);
+      // Attributes, not .src: players leave src="" on unused sources, and the property then gives the page's
+      // own address, which would be offered (and saved) as a video
+      add(v.currentSrc || v.getAttribute('src'), '', 0);
       for (const s of v.querySelectorAll('source')) {
         const lbl =
           s.getAttribute('label') ||
@@ -296,13 +304,17 @@
           s.getAttribute('res') ||
           '';
         const size = parseInt(s.getAttribute('size') || '') || parseInt(lbl) || 0;
-        add(s.src || s.getAttribute('src'), lbl, size);
+        add(s.getAttribute('src'), lbl, size);
       }
       const keys = [normKey(abs(v.poster || ''))].filter(Boolean);
       if (IS_PAGE_SITE && r.width >= 200) keys.push(pageKeyOf(location.href));
       if (!srcs.length) {
         // A video without a direct address (blob:, YouTube) has nothing to fetch, except where the background extracts it
-        if (keys.length) badgeCandidates.push({ el: v, keys, quick: IS_PAGE_SITE && !IS_YT && r.width >= 200, kind: 'video' });
+        // A player that streams (blob:) still gets the arrow: the background downloads the stream it saw the page load
+        const stream = !IS_PAGE_SITE && !IS_TW && r.width >= 200 && (v.currentSrc || '').startsWith('blob:');
+        if (stream) keys.push('stream:' + location.href);
+        const quick = stream || (IS_PAGE_SITE && !IS_YT && r.width >= 200);
+        if (keys.length) badgeCandidates.push({ el: v, keys, quick, stream, kind: 'video' });
         continue;
       }
       const vh = v.videoHeight || 0;
@@ -336,6 +348,9 @@
         qualities,
       });
     }
+    // With several streaming players there is no telling which stream belongs to which: no arrow then
+    const streams = badgeCandidates.filter((c) => c.stream);
+    if (streams.length > 1) for (const c of streams) c.quick = false;
     return out;
   }
 
@@ -584,8 +599,10 @@
     if (b.node.classList.contains('busy')) return;
     b.node.classList.remove('fail');
     b.node.classList.add('busy');
-    const done = (ok) => {
+    const done = (ok, why) => {
       b.node.classList.remove('busy');
+      // Hovering a failed arrow says why
+      b.node.title = ok ? 'VictorLoad' : 'VictorLoad: ' + why;
       if (!ok) {
         b.node.classList.add('fail');
         setTimeout(() => b.node.classList.remove('fail'), 1800);
@@ -593,12 +610,12 @@
     };
     try {
       // The background downloads the highest quality through the same path as the panel's buttons
-      chrome.runtime.sendMessage({ type: 'quick-download', keys: b.keys, category }, (res) => {
-        if (chrome.runtime.lastError) return done(false);
-        done(!!res?.ok);
+      chrome.runtime.sendMessage({ type: 'quick-download', keys: b.keys, category, stream: b.stream }, (res) => {
+        if (chrome.runtime.lastError) return done(false, chrome.runtime.lastError.message);
+        done(!!res?.ok, res?.error || 'no answer');
       });
     } catch {
-      done(false); // the extension was reloaded: this page needs a refresh
+      done(false, '扩展已更新，请刷新页面 / reload this page');
     }
   }
 
@@ -609,7 +626,7 @@
       if (c.keys.some((k) => downKeys.has(k))) {
         if (settings.showBadge) want.set(c.el, { mode: 'done', keys: c.keys });
       } else if (settings.pageDlBtn && c.quick && c.keys.length && !want.has(c.el)) {
-        want.set(c.el, { mode: 'dl', keys: c.keys, kind: c.kind });
+        want.set(c.el, { mode: 'dl', keys: c.keys, kind: c.kind, stream: c.stream });
       }
     }
     // Remove badges that are no longer needed (or changed from arrow to check)
@@ -618,6 +635,7 @@
       if (w && w.mode === b.mode && b.el.isConnected) {
         b.keys = w.keys;
         b.kind = w.kind;
+        b.stream = w.stream;
         return true;
       }
       if (menu?.b === b) closeMenu();
@@ -630,7 +648,7 @@
       const node = document.createElement('div');
       node.className = w.mode === 'dl' ? 'b dl' : 'b';
       node.innerHTML = w.mode === 'dl' ? ARROW_SVG : CHECK_SVG;
-      const b = { el, node, mode: w.mode, keys: w.keys, kind: w.kind };
+      const b = { el, node, mode: w.mode, keys: w.keys, kind: w.kind, stream: w.stream };
       if (w.mode === 'dl') {
         node.title = 'VictorLoad';
         isolate(node);

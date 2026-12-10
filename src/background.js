@@ -382,7 +382,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         await handleDownload(msg.tabId, msg.entries);
         return { ok: true };
       case 'quick-download':
-        return quickDownload(sender.tab?.id, msg.keys, msg.category);
+        return quickDownload(sender.tab?.id, msg.keys, msg.category, msg.stream);
       case 'cat-menu': {
         const S = await getSettings();
         setLang(S.uiLang);
@@ -721,11 +721,18 @@ const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(
  * The blue arrow in the page: find the item behind the badge and download its best quality through the
  * regular download path (handleDownload), exactly as the panel's button would.
  */
-async function quickDownload(tabId, keys, category) {
+async function quickDownload(tabId, keys, category, stream) {
   if (tabId == null) return { ok: false };
   const want = new Set(keys || []);
   const st = buildState(tabId);
-  const item = [...st.videos, ...st.images].find((it) => (it.keys || []).some((k) => want.has(k)));
+  // A streaming player is a video: never answer its arrow with the poster picture
+  const listed = stream ? st.videos : [...st.videos, ...st.images];
+  let item = listed.find((it) => (it.keys || []).some((k) => want.has(k)));
+  if (!item && stream) {
+    const found = sniffedStream(st.videos);
+    // The player's keys go into the history record, so that its arrow turns into the check
+    if (found) item = { ...found, keys: [...found.keys, ...keys] };
+  }
   if (!item) return { ok: false, error: 'not found' };
   let q = 0;
   if (item.kind === 'video') {
@@ -735,6 +742,14 @@ async function quickDownload(tabId, keys, category) {
   }
   await handleDownload(tabId, [{ item, q, force: false, category }]);
   return { ok: true };
+}
+
+/** The stream behind a blob: player: the tallest HLS stream seen on the network, the longer one on a tie */
+function sniffedStream(videos) {
+  const height = (v) => Math.max(0, ...v.qualities.map((q) => q.height || 0));
+  return videos
+    .filter((v) => v.source === 'net' && v.qualities.some((q) => q.type === 'hls' && !q.error))
+    .sort((a, b) => height(b) - height(a) || (b.duration || 0) - (a.duration || 0))[0];
 }
 
 async function handleDownload(tabId, entries) {
