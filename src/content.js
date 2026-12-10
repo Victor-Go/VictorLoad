@@ -16,6 +16,8 @@
 
   // ---- Utilities ----
   const abs = (u) => {
+    // An empty address would resolve to the page itself
+    if (!u) return '';
     try {
       return new URL(u, document.baseURI).href;
     } catch {
@@ -228,7 +230,8 @@
     };
 
     for (const img of document.images) {
-      let src = img.currentSrc || img.src || '';
+      // The attribute, not img.src: for src="" the property gives the page's own address
+      let src = img.currentSrc || img.getAttribute('src') || '';
       if (!src || src.startsWith('data:image/gif;base64,R0lGOD') || (src.startsWith('data:') && src.length < 3000)) {
         src =
           abs(
@@ -287,7 +290,9 @@
         if (!a || /^(blob:|mediastream:|data:)/.test(a)) return;
         if (!srcs.some((s) => s.url === a)) srcs.push({ url: a, label, hint });
       };
-      add(v.currentSrc || v.src, '', 0);
+      // Attributes, not .src: players leave src="" on unused sources, and the property then gives the page's
+      // own address, which would be offered (and saved) as a video
+      add(v.currentSrc || v.getAttribute('src'), '', 0);
       for (const s of v.querySelectorAll('source')) {
         const lbl =
           s.getAttribute('label') ||
@@ -296,7 +301,7 @@
           s.getAttribute('res') ||
           '';
         const size = parseInt(s.getAttribute('size') || '') || parseInt(lbl) || 0;
-        add(s.src || s.getAttribute('src'), lbl, size);
+        add(s.getAttribute('src'), lbl, size);
       }
       const keys = [normKey(abs(v.poster || ''))].filter(Boolean);
       if (IS_PAGE_SITE && r.width >= 200) keys.push(pageKeyOf(location.href));
