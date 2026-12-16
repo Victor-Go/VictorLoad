@@ -78,10 +78,9 @@ export const FR = {
   '点「下载选中」后，下次会在这个网站的「主要」列表中显示并勾选同类内容':
     'Après un clic sur « Télécharger la sélection », les contenus similaires de ce site apparaîtront sous « Principaux » et seront sélectionnés la prochaine fois',
   '保存位置（浏览器下载文件夹之内）': 'Emplacement (dans le dossier Téléchargements du navigateur)',
-  '下载文件夹': 'Dossier Téléchargements',
-  'VictorLoad/站点名': 'VictorLoad/nom-du-site',
-  '{site} 站点名 · {date} 日期（如 2026-11-08） · {year} 年 · {month} 月。用 / 分隔子文件夹；留空则直接保存到下载文件夹。':
-    '{site} nom du site · {date} date (ex. 2026-11-08) · {year} année · {month} mois. Utilisez / pour séparer les sous-dossiers ; laissez vide pour enregistrer directement dans Téléchargements.',
+  '{category} 下载时选的分类（不写则放在最后一层） · {site} 站点名 · {account} X 账号名（其他网站没有这一层） · {date} 日期（如 2026-11-08） · {year} 年 · {month} 月。用 / 分隔子文件夹；留空则直接保存到下载文件夹。':
+    '{category} catégorie choisie au téléchargement (dernier dossier si absente) · {site} nom du site · {account} compte X (aucun dossier sur les autres sites) · {date} date (ex. 2026-11-08) · {year} année · {month} mois. Utilisez / pour séparer les sous-dossiers ; laissez vide pour enregistrer directement dans Téléchargements.',
+  '分类名': 'catégorie',
   '当前页面下载模式会让 YouTube 没有 4K':
     'Le mode « page » masque la 4K sur YouTube',
   '去设置':

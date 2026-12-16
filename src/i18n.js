@@ -82,10 +82,9 @@ export const EN = {
   '点「下载选中」后，下次会在这个网站的「主要」列表中显示并勾选同类内容':
     'After you click "Download selected", similar content on this site will appear under "Main" and be selected next time',
   '保存位置（浏览器下载文件夹之内）': 'Save location (inside the browser\'s Downloads folder)',
-  '下载文件夹': 'Downloads folder',
-  'VictorLoad/站点名': 'VictorLoad/site-name',
-  '{site} 站点名 · {date} 日期（如 2026-11-08） · {year} 年 · {month} 月。用 / 分隔子文件夹；留空则直接保存到下载文件夹。':
-    '{site} site name · {date} date (e.g. 2026-11-08) · {year} year · {month} month. Use / to separate subfolders; leave empty to save straight into the Downloads folder.',
+  '{category} 下载时选的分类（不写则放在最后一层） · {site} 站点名 · {account} X 账号名（其他网站没有这一层） · {date} 日期（如 2026-11-08） · {year} 年 · {month} 月。用 / 分隔子文件夹；留空则直接保存到下载文件夹。':
+    '{category} category picked when downloading (last folder if left out) · {site} site name · {account} X account name (no folder on other sites) · {date} date (e.g. 2026-11-08) · {year} year · {month} month. Use / to separate subfolders; leave empty to save straight into the Downloads folder.',
+  '分类名': 'category',
   '当前页面下载模式会让 YouTube 没有 4K':
     'Page download mode hides 4K on YouTube',
   '去设置':

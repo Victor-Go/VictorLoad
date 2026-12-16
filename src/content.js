@@ -143,13 +143,16 @@
         ?.getAttribute('href'),
     );
 
+  /** The account name from a status link; links like /i/status/123 do not name one */
+  const accountOf = (user) => (user && !/^(i|web)$/.test(user) ? user : '');
+
   /**
-   * The title of the tweet an image belongs to, so a download from the timeline is named like one made
-   * on the tweet's own page. '' when the image is not part of a tweet.
+   * The title and account of the tweet an image belongs to, so a download from the timeline is named like one
+   * made on the tweet's own page. null when the image is not part of a tweet.
    */
-  function twImageTitle(img, url) {
+  function twImageInfo(img, url) {
     if (!/pbs\.twimg\.com\/(media|card_img|ext_tw_video_thumb|amplify_video_thumb|tweet_video_thumb)\//.test(url))
-      return '';
+      return null;
     const art = img.closest('article');
     let m = null;
     if (art) {
@@ -160,15 +163,16 @@
       }
       m ||= articleStatus(art);
     } else m = statusOf(location.pathname); // photo viewer: the address names the tweet
-    if (!m) return '';
+    if (!m) return null;
     const [, user, id] = m;
     const known = twTweets.get(id);
-    if (known) return tweetTitle(known.user || user, known.text, id);
+    const info = (text) => ({ title: tweetTitle(known?.user || user, text, id), account: accountOf(known?.user || user) });
+    if (known) return info(known.text);
     // No API data (e.g. the page was rendered by the server): read the text off the tweet itself.
     // Only when the article is that tweet, so a quoted picture does not get the quoting tweet's text.
     const own = art || [...document.querySelectorAll('article')].find((a) => articleStatus(a)?.[2] === id);
     const text = articleStatus(own)?.[2] === id ? own.querySelector(TW_TEXT)?.textContent : '';
-    return tweetTitle(user, text, id);
+    return info(text);
   }
 
   // ---- Scanning ----
@@ -199,9 +203,9 @@
       const inChrome =
         siteMain !== true &&
         !!el.closest('nav,header,footer,aside,[role="navigation"],[role="banner"],[role="contentinfo"]');
-      const title = IS_TW ? twImageTitle(el, url) : '';
+      const tweet = IS_TW ? twImageInfo(el, url) : null;
       out.push({
-        ...(title ? { title, source: 'site' } : {}),
+        ...(tweet ? { ...tweet, source: 'site' } : {}),
         url,
         thumb: thumb || url,
         w: 0,
@@ -283,6 +287,7 @@
 
   function collectVideos() {
     const out = [];
+    const ytPlayers = []; // YouTube players that could be the watched video: {c, area}
     for (const v of document.querySelectorAll('video')) {
       if (out.length >= MAX_VID) break;
       const r = v.getBoundingClientRect();
@@ -314,7 +319,16 @@
         const stream = !IS_PAGE_SITE && !IS_TW && r.width >= 200 && (v.currentSrc || '').startsWith('blob:');
         if (stream) keys.push('stream:' + location.href);
         const quick = stream || (IS_PAGE_SITE && !IS_YT && r.width >= 200);
-        if (keys.length) badgeCandidates.push({ el: v, keys, quick, stream, kind: 'video' });
+        const c = { el: v, keys, quick, stream, kind: 'video' };
+        // The watched YouTube video is recorded from the player: its arrow is offered once it is known which one it is
+        const ytId = IS_YT && window === window.top && r.width >= 200 && !v.closest('ytd-video-preview') ? ytCurrentId() : '';
+        if (ytId) {
+          c.keys = [...keys, 'yt:' + ytId, normKey(`https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`)];
+          const w = Math.min(r.right, innerWidth) - Math.max(r.left, 0);
+          const h = Math.min(r.bottom, innerHeight) - Math.max(r.top, 0);
+          ytPlayers.push({ c, area: Math.max(0, w) * Math.max(0, h) });
+        }
+        if (c.keys.length) badgeCandidates.push(c);
         continue;
       }
       const vh = v.videoHeight || 0;
@@ -348,6 +362,13 @@
         qualities,
       });
     }
+    // Shorts keep the neighbouring videos in the page: only the one that is on screen gets the arrow. It sits above
+    // the player's control bar, which would otherwise be covered.
+    const main = ytPlayers.sort((a, b) => b.area - a.area)[0];
+    if (main && main.area > 0) {
+      main.c.quick = true;
+      main.c.lift = 58;
+    }
     // With several streaming players there is no telling which stream belongs to which: no arrow then
     const streams = badgeCandidates.filter((c) => c.stream);
     if (streams.length > 1) for (const c of streams) c.quick = false;
@@ -357,10 +378,11 @@
   function collectTwitter() {
     if (!IS_TW || !twItems.size) return [];
     // Only list videos whose tweet is still on the page (the timeline drops tweets as you scroll)
-    const ids = new Set();
+    const ids = new Map(); // tweet id -> account named by a link to it ('' when none does)
     for (const a of document.querySelectorAll('a[href*="/status/"]')) {
-      const m = (a.getAttribute('href') || '').match(/\/status\/(\d+)/);
-      if (m) ids.add(m[1]);
+      const href = a.getAttribute('href') || '';
+      const m = href.match(/\/status\/(\d+)/);
+      if (m && !ids.get(m[1])) ids.set(m[1], accountOf(statusOf(href)?.[1]));
     }
     const posters = new Map();
     for (const v of document.querySelectorAll('video[poster]')) posters.set(normKey(v.poster), v);
@@ -385,6 +407,7 @@
         key: 'tw-vid:' + it.id,
         source: 'site',
         title: tweetTitle(it.user, it.text, it.tweetId),
+        account: it.user || ids.get(it.tweetId) || '',
         thumb: it.thumb,
         w: it.w,
         h: it.h,
@@ -470,7 +493,8 @@
     ];
   }
 
-  function scan() {
+  /** then(error) is called once the background has the report; '' when it arrived */
+  function scan(then) {
     scanTimer = null;
     badgeCandidates = [];
     const images = collectImages();
@@ -487,13 +511,24 @@
     forced = false;
     try {
       chrome.runtime.sendMessage(payload, (res) => {
-        if (chrome.runtime.lastError) return;
-        downKeys = new Set(res?.down || []);
+        // No answer (the background was asleep or restarting): keep what is known, the arrows do not depend on it
+        const error = chrome.runtime.lastError?.message || '';
+        if (!error) downKeys = new Set(res?.down || []);
+        else lastPayload = '';
         applyBadges();
+        then?.(error);
       });
     } catch {
-      // After an extension reload the old content script loses its connection. Nothing to do.
+      // After an extension reload the old content script loses its connection
+      then?.(RELOADED);
     }
+  }
+
+  /** Report everything again right now, even if nothing changed since the last report */
+  function rescan(then) {
+    clearTimeout(scanTimer);
+    forced = true;
+    scan(then);
   }
 
   function queueScan(delay = 300) {
@@ -505,12 +540,17 @@
   let host = null;
   let layer = null;
   let badges = []; // {el, node, mode: 'done' | 'dl', keys, kind}
-  let menu = null; // open category menu: {b, node, at}
+  let menu = null; // open category menu: {b, node, lostAt}
+  const MENU_GRACE = 800; // ms an open menu survives without a visible arrow (re-render, controls fading in)
+  const RELOADED = '扩展已更新，请刷新页面 / reload this page';
 
   const CHECK_SVG =
     '<svg viewBox="0 0 12 12" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.2 6.4l2.6 2.6 5-5.6"/></svg>';
   const ARROW_SVG =
     '<svg viewBox="0 0 12 12" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2v6.2M3.2 5.6L6 8.4l2.8-2.8"/></svg>';
+
+  // A player that changes size (theater mode, a side panel opening) moves its badge at once, not at the next tick
+  const resizeWatch = new ResizeObserver(() => positionBadges());
 
   function ensureLayer() {
     if (layer && host.isConnected) return;
@@ -562,20 +602,26 @@
       if (!cat) item.className = 'none';
       item.addEventListener('click', (e) => {
         e.preventDefault();
+        const arrow = menu?.b || b; // the page may have replaced the element, and with it the arrow
         closeMenu();
-        startQuickDownload(b, cat);
+        startQuickDownload(arrow, cat);
       });
       node.appendChild(item);
     }
     layer.parentNode.appendChild(node);
+    menu = { b, node, lostAt: 0 };
+    positionBadges();
+  }
+
+  function placeMenu() {
     // Above the arrow and right-aligned with it; below when there is no room above
+    const { b, node } = menu;
     const a = b.node.getBoundingClientRect();
     const w = node.offsetWidth;
     const tall = node.offsetHeight;
     const x = Math.max(4, Math.min(a.right - w, innerWidth - w - 4));
     const y = a.top - tall - 4 >= 4 ? a.top - tall - 4 : Math.max(4, Math.min(a.bottom + 4, innerHeight - tall - 4));
     node.style.transform = `translate(${Math.round(x)}px,${Math.round(y)}px)`;
-    menu = { b, node, at: b.node.style.transform };
   }
 
   /** The arrow was clicked: download right away, or ask for a category first when that is turned on */
@@ -587,12 +633,22 @@
     try {
       // The background answers with the names and the translated "no category" label
       chrome.runtime.sendMessage({ type: 'cat-menu', kind: b.kind }, (res) => {
-        if (chrome.runtime.lastError || !res?.cats?.length) return startQuickDownload(b);
+        // Categories are on, so where the file goes is the user's choice: without the list, do not download
+        const error = chrome.runtime.lastError?.message || (Array.isArray(res?.cats) ? '' : res?.error || 'no answer');
+        if (error) return markFailed(b, error);
+        if (!res.cats.length) return startQuickDownload(b);
         openMenu(b, res.cats, res.none);
       });
     } catch {
-      startQuickDownload(b); // the extension was reloaded: this marks the arrow as failed
+      markFailed(b, RELOADED);
     }
+  }
+
+  function markFailed(b, why) {
+    // Hovering a failed arrow says why
+    b.node.title = 'VictorLoad: ' + why;
+    b.node.classList.add('fail');
+    setTimeout(() => b.node.classList.remove('fail'), 1800);
   }
 
   function startQuickDownload(b, category = '') {
@@ -601,32 +657,34 @@
     b.node.classList.add('busy');
     const done = (ok, why) => {
       b.node.classList.remove('busy');
-      // Hovering a failed arrow says why
-      b.node.title = ok ? 'VictorLoad' : 'VictorLoad: ' + why;
-      if (!ok) {
-        b.node.classList.add('fail');
-        setTimeout(() => b.node.classList.remove('fail'), 1800);
+      if (ok) b.node.title = 'VictorLoad';
+      else markFailed(b, why);
+    };
+    const send = (retry) => {
+      try {
+        // The background downloads the highest quality through the same path as the panel's buttons
+        chrome.runtime.sendMessage({ type: 'quick-download', keys: b.keys, category, stream: b.stream }, (res) => {
+          if (chrome.runtime.lastError) return done(false, chrome.runtime.lastError.message);
+          // The background was restarted and no longer knows what is on this page: tell it, then try once more
+          if (res?.rescan && retry) return rescan((error) => (error ? done(false, error) : send(false)));
+          done(!!res?.ok, res?.error || 'no answer');
+        });
+      } catch {
+        done(false, RELOADED);
       }
     };
-    try {
-      // The background downloads the highest quality through the same path as the panel's buttons
-      chrome.runtime.sendMessage({ type: 'quick-download', keys: b.keys, category, stream: b.stream }, (res) => {
-        if (chrome.runtime.lastError) return done(false, chrome.runtime.lastError.message);
-        done(!!res?.ok, res?.error || 'no answer');
-      });
-    } catch {
-      done(false, '扩展已更新，请刷新页面 / reload this page');
-    }
+    send(true);
   }
 
   function applyBadges() {
+    if (dropIfOrphaned()) return;
     // el -> {mode, keys}. A downloaded item always shows the check, never the arrow.
     const want = new Map();
     for (const c of badgeCandidates) {
       if (c.keys.some((k) => downKeys.has(k))) {
         if (settings.showBadge) want.set(c.el, { mode: 'done', keys: c.keys });
       } else if (settings.pageDlBtn && c.quick && c.keys.length && !want.has(c.el)) {
-        want.set(c.el, { mode: 'dl', keys: c.keys, kind: c.kind, stream: c.stream });
+        want.set(c.el, { mode: 'dl', keys: c.keys, kind: c.kind, stream: c.stream, lift: c.lift || 0 });
       }
     }
     // Remove badges that are no longer needed (or changed from arrow to check)
@@ -636,9 +694,10 @@
         b.keys = w.keys;
         b.kind = w.kind;
         b.stream = w.stream;
+        b.lift = w.lift;
         return true;
       }
-      if (menu?.b === b) closeMenu();
+      resizeWatch.unobserve(b.el);
       b.node.remove();
       return false;
     });
@@ -648,7 +707,8 @@
       const node = document.createElement('div');
       node.className = w.mode === 'dl' ? 'b dl' : 'b';
       node.innerHTML = w.mode === 'dl' ? ARROW_SVG : CHECK_SVG;
-      const b = { el, node, mode: w.mode, keys: w.keys, kind: w.kind, stream: w.stream };
+      const b = { el, node, mode: w.mode, keys: w.keys, kind: w.kind, stream: w.stream, lift: w.lift };
+      resizeWatch.observe(el);
       if (w.mode === 'dl') {
         node.title = 'VictorLoad';
         isolate(node);
@@ -659,6 +719,13 @@
       }
       layer.appendChild(node);
       badges.push(b);
+    }
+    // The page re-rendered the element under an open menu: the menu moves on to the new arrow
+    if (menu && !badges.includes(menu.b)) {
+      const next = badges.find(
+        (x) => x.mode === 'dl' && x.kind === menu.b.kind && x.keys.some((k) => menu.b.keys.includes(k)),
+      );
+      if (next) menu.b = next;
     }
     positionBadges();
   }
@@ -731,15 +798,33 @@
         const v = visibleRect(b.el, r);
         vis = v.right - v.left >= 24 && v.bottom - v.top >= 24; // enough showing to hold a badge
         x = v.right - 15 - 5;
-        y = v.bottom - 15 - 5;
+        y = v.bottom - 15 - 5 - (b.lift || 0);
       }
       // Probe 3px up-left of the badge: our own arrow sits at (x, y) and must not be what we hit
       if (vis && !isOnTop(b.el, x - 3, y - 3)) vis = false;
       b.node.style.display = vis ? 'flex' : 'none';
       if (vis) b.node.style.transform = `translate(${Math.round(x)}px,${Math.round(y)}px)`;
     }
-    // The menu belongs to its arrow: it goes when the arrow moves away or disappears
-    if (menu && (menu.b.node.style.display === 'none' || menu.b.node.style.transform !== menu.at)) closeMenu();
+    // The menu belongs to its arrow: it follows it, and goes only when the arrow stays away
+    if (!menu) return;
+    if (badges.includes(menu.b) && menu.b.node.style.display !== 'none') {
+      menu.lostAt = 0;
+      placeMenu();
+    } else if (!menu.lostAt) menu.lostAt = Date.now();
+    else if (Date.now() - menu.lostAt > MENU_GRACE) closeMenu();
+  }
+
+  /** After the extension is reloaded or updated, this copy of the script is cut off: its arrows would do nothing */
+  function dropIfOrphaned() {
+    if (chrome.runtime?.id) return false;
+    closeMenu();
+    host?.remove();
+    badges = [];
+    badgeCandidates = [];
+    mo.disconnect();
+    resizeWatch.disconnect();
+    timers.forEach(clearInterval);
+    return true;
   }
 
   document.addEventListener(
@@ -853,12 +938,19 @@
     positionBadges();
     queueScan(500);
   });
-  setInterval(() => {
-    if (document.visibilityState === 'visible') {
-      queueScan(0);
-      positionBadges();
-    }
-  }, 1500);
+  const timers = [];
+  timers.push(
+    setInterval(() => {
+      if (document.visibilityState === 'visible') queueScan(0);
+    }, 1500),
+  );
+  // Layout can change without a scroll or resize event (a player animating, a menu opening)
+  timers.push(
+    setInterval(() => {
+      if (dropIfOrphaned()) return;
+      if (document.visibilityState === 'visible' && (badges.length || menu)) positionBadges();
+    }, 500),
+  );
 
   // In-page (SPA) navigation
   let lastHref = location.href;
