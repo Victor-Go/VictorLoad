@@ -37,6 +37,10 @@ Object.assign(globalThis, {
   MutationObserver: class {
     observe() {}
   },
+  ResizeObserver: class {
+    observe() {}
+    unobserve() {}
+  },
   addEventListener: (type, fn) => void (listeners[type] ||= []).push(fn),
   // Like window.postMessage: delivered asynchronously to every message listener, with source === window
   postMessage: (data) => {

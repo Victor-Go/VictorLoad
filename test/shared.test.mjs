@@ -114,6 +114,13 @@ test('expandSavePath expands placeholders and never leaves the Downloads folder'
   assert.equal(expandSavePath('../..\\x/./{site}', { site: 'a:b' }, now), 'x/a b/');
   assert.equal(expandSavePath('C:\\Users', { site: 'a' }, now), 'C/Users/');
   assert.equal(expandSavePath('//', { site: 'a' }, now), '');
+  const x = { site: 'x.com', account: 'nasa', category: 'Yellow' };
+  assert.equal(expandSavePath('{category}/{site}/{account}/', x, now), 'Yellow/x.com/nasa/');
+  assert.equal(expandSavePath('{category}/{site}/{account}/', { site: 'x.com', account: 'nasa' }, now), 'x.com/nasa/');
+  assert.equal(expandSavePath('{category}/{site}/{account}/', { site: 'a.b', category: 'Yellow' }, now), 'Yellow/a.b/');
+  assert.equal(expandSavePath('VictorLoad/{site}/', x, now), 'VictorLoad/x.com/Yellow/');
+  assert.equal(expandSavePath('', { category: 'Yellow' }, now), 'Yellow/');
+  assert.equal(expandSavePath('{account}', { account: '../..' }, now).includes('..'), false);
   // the old "one folder per site" switch is carried over
   assert.equal(mergeSettings({}).savePath, 'VictorLoad/{site}/');
   assert.equal(mergeSettings({ subfolder: true }).savePath, 'VictorLoad/{site}/');

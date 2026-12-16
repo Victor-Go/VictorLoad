@@ -4,6 +4,21 @@ All notable changes to VictorLoad are listed here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [1.0.12]
+
+### Added
+
+- The blue download arrow (and the green check) now also sits on the YouTube player, above the control bar. One click records the video like the panel's download button, using its highest quality; if the video has not played long enough to list a quality yet, the arrow says so.
+- Two new placeholders for the save location: `{account}` is the X account that posted the media (no folder on other sites), and `{category}` puts the download category wherever you want it instead of last. `{category}/{site}/{account}/` saves into `Yellow/x.com/nasa/`. The preset buttons above the save location are gone, so one click can no longer replace a path you wrote, and the example shows a category folder only while categories are on.
+
+### Fixed
+
+- A blue arrow clicked a while after the page was opened often downloaded nothing until the side panel had been opened: Chrome had stopped the background worker and with it the list of what is on the page. The page now reports again and the click goes through.
+- The category menu closed by itself as soon as its arrow moved (a picture that zooms on hover, content loading above it, a re-render). It now follows the arrow.
+- When the category list could not be read, the file was downloaded without asking. The arrow now turns red and nothing is downloaded.
+- Arrows left in open pages by the previous copy of the extension after a reload or update are removed.
+- Page arrows disappeared when the background did not answer a scan, and followed a resizing player (theater mode, side panel opening) only at the next timer tick. They now stay, and move as soon as the element changes size.
+
 ## [1.0.11]
 
 ### Fixed

@@ -1130,6 +1130,7 @@ $$('select[data-dd]').forEach(enhanceSelect);
 /* Download categories: one list for images, one for videos */
 
 function renderCategories() {
+  renderPathPreview();
   for (const box of $$('[data-cats]')) {
     const key = box.dataset.cats;
     box.classList.toggle('hidden', !S[key === 'imgCats' ? 'imgCatOn' : 'vidCatOn']);
@@ -1194,12 +1195,15 @@ nameInput.addEventListener('input', () => {
   saveSettings();
   renderNamePreview();
 });
-/* Save path template: presets, placeholder chips and a live example */
+/* Save path template: placeholder chips and a live example */
 
 const pathInput = $('#savePath');
 
 function renderPathPreview() {
-  const dir = expandSavePath(pathInput.value, { site: 'example.com' });
+  // The category folder is only part of the example when a download would actually ask for one
+  const asks = categoriesFor(S, 'image').length || categoriesFor(S, 'video').length;
+  const tpl = asks ? pathInput.value : pathInput.value.replaceAll('{category}', '');
+  const dir = expandSavePath(tpl, { site: 'x.com', account: 'nasa', category: asks ? T('分类名') : '' });
   $('#pathPreview').textContent = `${T('下载')}/${dir}${T('你好世界')}.mp4`;
 }
 
@@ -1215,7 +1219,6 @@ pathInput.addEventListener('input', () => {
   saveSettings();
   renderPathPreview();
 });
-$$('[data-path-preset]').forEach((b) => b.addEventListener('click', () => setSavePath(b.dataset.pathPreset)));
 $$('[data-path-token]').forEach((b) =>
   b.addEventListener('click', () => {
     const s = pathInput.selectionStart ?? pathInput.value.length;

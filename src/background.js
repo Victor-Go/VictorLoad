@@ -230,7 +230,7 @@ function buildState(tabId) {
       inChrome: false,
       keys: [k],
       net: true,
-      ...(t.imgTitles?.has(k) ? { title: t.imgTitles.get(k), source: 'site' } : {}),
+      ...(t.imgTitles?.has(k) ? { ...t.imgTitles.get(k), source: 'site' } : {}),
     });
   }
 
@@ -347,7 +347,8 @@ async function onScan(msg, sender) {
   }
   t.frames[sender.frameId] = { images: msg.images || [], videos: msg.videos || [], site: msg.site || [] };
   // Kept for pictures that leave the page (X drops them as you scroll) but stay listed from network requests
-  for (const im of msg.images || []) if (im.title) (t.imgTitles ||= new Map()).set(normKey(im.url), im.title);
+  for (const im of msg.images || [])
+    if (im.title) (t.imgTitles ||= new Map()).set(normKey(im.url), { title: im.title, account: im.account || '' });
   schedule(tabId);
   return { down: (msg.keys || []).filter((k) => downloadedKeys.has(keyHash(k))) };
 }
@@ -382,7 +383,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         await handleDownload(msg.tabId, msg.entries);
         return { ok: true };
       case 'quick-download':
-        return quickDownload(sender.tab?.id, msg.keys, msg.category, msg.stream);
+        return quickDownload(sender.tab?.id, sender.frameId, msg.keys, msg.category, msg.stream);
       case 'cat-menu': {
         const S = await getSettings();
         setLang(S.uiLang);
@@ -721,8 +722,11 @@ const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(
  * The blue arrow in the page: find the item behind the badge and download its best quality through the
  * regular download path (handleDownload), exactly as the panel's button would.
  */
-async function quickDownload(tabId, keys, category, stream) {
+async function quickDownload(tabId, frameId, keys, category, stream) {
   if (tabId == null) return { ok: false };
+  // What a frame found is kept in memory only, so it is gone after a service worker restart while the frame's
+  // arrows are still there. Ask the frame to report again; it retries the click afterwards.
+  if (!tabs.get(tabId)?.frames[frameId]) return { ok: false, rescan: true, error: 'not found' };
   const want = new Set(keys || []);
   const st = buildState(tabId);
   // A streaming player is a video: never answer its arrow with the poster picture
@@ -736,9 +740,9 @@ async function quickDownload(tabId, keys, category, stream) {
   if (!item) return { ok: false, error: 'not found' };
   let q = 0;
   if (item.kind === 'video') {
-    // Qualities are sorted tallest first. A buffered YouTube capture needs the panel (it may have to fill gaps first).
-    q = (item.qualities || []).findIndex((x) => !x.error && x.type !== 'capture');
-    if (q < 0) return { ok: false, error: 'no direct quality' };
+    // Qualities are sorted tallest first. A YouTube recording that is not buffered yet fills its gaps first, as in the panel.
+    q = (item.qualities || []).findIndex((x) => !x.error);
+    if (q < 0) return { ok: false, error: item.capture ? '先播放视频几秒再试 / play the video for a few seconds first' : 'no quality' };
   }
   await handleDownload(tabId, [{ item, q, force: false, category }]);
   return { ok: true };
@@ -1064,7 +1068,7 @@ function cardTitle(item, tabTitle) {
 async function downloadOne(S, host, pageUrl, item, qi, tabId, tabTitle, force, category) {
   // Only a category that is currently set up for this kind of item becomes a folder
   const cat = categoriesFor(S, item.kind).includes(category) ? category : '';
-  const dir = expandSavePath(S.savePath, { site: host }) + (cat ? cat + '/' : '');
+  const dir = expandSavePath(S.savePath, { site: host, account: item.account, category: cat });
   const id = item.id;
 
   if (item.kind === 'image') {

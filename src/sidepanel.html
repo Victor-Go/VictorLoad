@@ -189,20 +189,18 @@
           </label>
           <div class="namebox">
             <span class="hint">保存位置（浏览器下载文件夹之内）</span>
-            <div class="presets">
-              <button class="chip2" data-path-preset="">下载文件夹</button>
-              <button class="chip2" data-path-preset="VictorLoad/{site}/">VictorLoad/站点名</button>
-            </div>
             <input id="savePath" class="textinp" type="text" data-s="savePath" spellcheck="false" placeholder="VictorLoad/{site}/" />
             <div class="presets">
               <span class="hint">插入：</span>
+              <button class="chip2 mono" data-path-token="{category}">{category}</button>
               <button class="chip2 mono" data-path-token="{site}">{site}</button>
+              <button class="chip2 mono" data-path-token="{account}">{account}</button>
               <button class="chip2 mono" data-path-token="{date}">{date}</button>
               <button class="chip2 mono" data-path-token="{year}">{year}</button>
               <button class="chip2 mono" data-path-token="{month}">{month}</button>
             </div>
             <p class="hint">
-              {site} 站点名 · {date} 日期（如 2026-11-08） · {year} 年 · {month} 月。用 / 分隔子文件夹；留空则直接保存到下载文件夹。
+              {category} 下载时选的分类（不写则放在最后一层） · {site} 站点名 · {account} X 账号名（其他网站没有这一层） · {date} 日期（如 2026-11-08） · {year} 年 · {month} 月。用 / 分隔子文件夹；留空则直接保存到下载文件夹。
             </p>
             <div class="example"><span>示例</span><code id="pathPreview"></code></div>
           </div>

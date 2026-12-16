@@ -14,7 +14,7 @@ export const DEFAULTS = {
   showBadge: true, // show a green check on already-downloaded images/videos in the page
   pageDlBtn: true, // show a blue download arrow on items that were not downloaded yet; a click saves the best quality
   autoRemember: true, // remember the tag structure of what was selected on "Download selected"
-  // Folder (inside the browser's Downloads folder) to save into. Placeholders: {site} {date} {year} {month}.
+  // Folder (inside the browser's Downloads folder) to save into. Placeholders: see expandSavePath.
   // Empty = the Downloads folder itself.
   savePath: 'VictorLoad/{site}/',
   // How YouTube videos are downloaded:
@@ -266,7 +266,7 @@ export function formatName(tpl, vars, max = 150) {
   return safeName(s, max); // re-run so a reserved device name (CON, NUL…) gets its "_" prefix back
 }
 
-export const PATH_TOKENS = ['{site}', '{date}', '{year}', '{month}'];
+export const PATH_TOKENS = ['{category}', '{site}', '{account}', '{date}', '{year}', '{month}'];
 
 /**
  * Expand the save path template into a relative folder like "VictorLoad/example.com/" ('' = Downloads itself).
@@ -275,14 +275,26 @@ export const PATH_TOKENS = ['{site}', '{date}', '{year}', '{month}'];
  *   {site}   host name of the page, without "www."
  *   {date}   2026-11-08
  *   {year} {month}   2026 / 11
+ *   {account}   the X account that posted the media; empty (so no folder) elsewhere
+ *   {category}  the category picked for the download; a path without it gets the category as its last folder
  */
 export function expandSavePath(tpl, vars = {}, now = new Date()) {
   const p2 = (n) => String(n).padStart(2, '0');
   const y = String(now.getFullYear());
   const m = p2(now.getMonth() + 1);
-  const v = { site: vars.site || 'misc', date: `${y}-${m}-${p2(now.getDate())}`, year: y, month: m };
-  const segs = String(tpl ?? '')
-    .replace(/\{(site|date|year|month)\}/g, (_, k) => safeName(v[k], 100))
+  const category = vars.category || '';
+  const v = {
+    site: vars.site || 'misc',
+    account: vars.account || '',
+    category,
+    date: `${y}-${m}-${p2(now.getDate())}`,
+    year: y,
+    month: m,
+  };
+  let path = String(tpl ?? '');
+  if (category && !path.includes('{category}')) path += '/{category}';
+  const segs = path
+    .replace(/\{(category|site|account|date|year|month)\}/g, (_, k) => safeName(v[k], 100))
     .split(/[\\/]+/)
     .map((x) => safeName(x, 100))
     .filter((x) => x && x !== '.' && x !== '..');

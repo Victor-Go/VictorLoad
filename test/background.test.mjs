@@ -193,6 +193,41 @@ test('{title} names an X video after its card, while {tab} keeps the page title'
   assert.equal(downloads.at(-1).filename, 'VictorLoad/youtube.com/Photos.mp4');
 });
 
+test('the save path can put the category first and give each X account a folder', async () => {
+  const before = store.local.settings;
+  store.local.settings = {
+    ...before,
+    savePath: '{category}/{site}/{account}/',
+    imgCatOn: true,
+    imgCats: ['Yellow'],
+  };
+  const url = 'https://pbs.twimg.com/media/abc?format=jpg&name=orig';
+  const image = { url, thumb: url, keys: [], title: '@nasa launch', account: 'nasa', source: 'site' };
+  await call(
+    { type: 'scan', pageUrl: 'https://youtube.com/', images: [image], videos: [], site: [] },
+    { tab: { id: 31 }, frameId: 0 },
+  );
+  let s = await call({ type: 'getState', tabId: 31 });
+  await call({ type: 'download', tabId: 31, entries: [{ item: s.images[0], q: 0, category: 'Yellow' }] });
+  await tick();
+  assert.match(downloads.at(-1).filename, /^Yellow\/youtube\.com\/nasa\/[^/]+\.jpg$/);
+  // X drops pictures from the page as you scroll; the ones still listed from network requests keep their account
+  handlers['webRequest.onResponseStarted'][0]({
+    tabId: 31,
+    statusCode: 200,
+    type: 'image',
+    url,
+    responseHeaders: [
+      { name: 'Content-Type', value: 'image/jpeg' },
+      { name: 'Content-Length', value: '90000' },
+    ],
+  });
+  await call({ type: 'scan', pageUrl: 'https://youtube.com/', images: [], videos: [], site: [] }, { tab: { id: 31 }, frameId: 0 });
+  s = await call({ type: 'getState', tabId: 31 });
+  assert.equal(s.images[0].account, 'nasa');
+  store.local.settings = before;
+});
+
 test('excluded items disappear until the page is reloaded', async () => {
   const sender = { tab: { id: 9 }, frameId: 0 };
   const vid = (n) => ({
@@ -268,7 +303,9 @@ test('the in-page arrow downloads the best quality through the normal path', asy
   assert.deepEqual(await call({ type: 'quick-download', keys: [img.url] }, sender), { ok: true });
   await tick();
   assert.equal(downloads.at(-1).url, img.url);
-  // a capture that is not buffered yet is left to the panel; unknown keys do nothing
-  assert.equal((await call({ type: 'quick-download', keys: ['cap-key'] }, sender)).ok, false);
+  // a YouTube recording is started like the panel does (the page fills the gaps first); unknown keys do nothing
+  assert.deepEqual(await call({ type: 'quick-download', keys: ['cap-key'] }, sender), { ok: true });
+  await tick();
+  assert.equal(sent.findLast((m) => m.capSave)?.capSave.auto, true); // 20% buffered: the page fills the gaps before saving
   assert.equal((await call({ type: 'quick-download', keys: ['nope'] }, sender)).ok, false);
 });
