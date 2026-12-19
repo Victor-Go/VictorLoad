@@ -338,3 +338,67 @@ export function flattenFragmentedMp4(init, fragments) {
   mdatHead.set(enc('mdat'), 4);
   return [ftyp, moov, mdatHead, ...pieces];
 }
+
+/**
+ * Join a video-only and an audio-only fragmented MP4 (each its own init segment plus moof/mdat fragments, the way
+ * X's HLS ships them) into one standard MP4. Both usually number their only track 1, so the audio track is renumbered
+ * in the init segment and in the fragments before everything goes through flattenFragmentedMp4.
+ * @returns {Uint8Array[]} parts of the standard MP4, in order
+ */
+export function mergeFragmentedMp4(videoInit, videoFragments, audioInit, audioFragments) {
+  const v = parseInit(videoInit);
+  const a = parseInit(audioInit);
+  const taken = new Set(v.traks.map((t) => t.id));
+  let nextId = Math.max(...taken, ...a.traks.map((t) => t.id)) + 1;
+  const remap = new Map();
+  for (const t of a.traks) remap.set(t.id, taken.has(t.id) ? nextId++ : t.id);
+
+  const audioTraks = a.traks.map((t) => {
+    const copy = audioInit.slice(t.box.start, t.box.end);
+    const tkhd = boxes(copy, 8, copy.length).find((b) => b.type === 'tkhd');
+    const c = tkhd.start + tkhd.hdr;
+    dvOf(copy).setUint32(c + (copy[c] === 1 ? 20 : 12), remap.get(t.id));
+    return copy;
+  });
+  const trexOf = (init, info, map) => {
+    const mvex = child(init, info.moov, 'mvex');
+    return (mvex ? boxes(init, mvex.start + mvex.hdr, mvex.end) : [])
+      .filter((b) => b.type === 'trex')
+      .map((b) => {
+        const copy = init.slice(b.start, b.end);
+        const id = dvOf(copy).getUint32(b.hdr + 4);
+        dvOf(copy).setUint32(b.hdr + 4, map.get(id) ?? id);
+        return copy;
+      });
+  };
+  const ftyp = boxes(videoInit).find((b) => b.type === 'ftyp');
+  const merged = [
+    ...(ftyp ? [videoInit.slice(ftyp.start, ftyp.end)] : []),
+    mk('moov', [
+      videoInit.slice(v.mvhd.start, v.mvhd.end),
+      ...v.traks.map((t) => videoInit.slice(t.box.start, t.box.end)),
+      ...audioTraks,
+      mk('mvex', [...trexOf(videoInit, v, new Map()), ...trexOf(audioInit, a, remap)]),
+    ]),
+  ];
+  const mergedInit = new Uint8Array(merged.reduce((n, p) => n + p.length, 0));
+  let o = 0;
+  for (const p of merged) {
+    mergedInit.set(p, o);
+    o += p.length;
+  }
+
+  const renumbered = audioFragments.map((frag) => {
+    const copy = frag.slice();
+    const dv = dvOf(copy);
+    for (const moof of boxes(copy).filter((b) => b.type === 'moof')) {
+      for (const traf of boxes(copy, moof.start + moof.hdr, moof.end).filter((b) => b.type === 'traf')) {
+        const tfhd = boxes(copy, traf.start + traf.hdr, traf.end).find((b) => b.type === 'tfhd');
+        const c = tfhd.start + tfhd.hdr + 4;
+        dv.setUint32(c, remap.get(dv.getUint32(c)) ?? dv.getUint32(c));
+      }
+    }
+    return copy;
+  });
+  return flattenFragmentedMp4(mergedInit, [...videoFragments, ...renumbered]);
+}

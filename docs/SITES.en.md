@@ -22,6 +22,7 @@ Good to know:
 ## X (Twitter)
 
 - The page's own API responses are read to find every mp4 variant of a tweet's video, so you get one entry per quality, GIFs included.
+- Videos that X only streams as HLS (most of them now) are found through the playlist the player loads, so the video has to start playing (the timeline autoplays) before it shows up. Video and audio come as separate streams; both are downloaded and joined into one MP4 without re-encoding.
 - A video is listed only while its tweet is on the page: scroll it away and it disappears from the list, like the rest of the live view.
 - Images are requested at `name=orig`, the original size. On X only photos inside tweets count as **main** images; avatars, banners and emoji are excluded.
 

@@ -421,6 +421,41 @@
     return out;
   }
 
+  /**
+   * X videos with no mp4 list in the page's API data (most of them now: the player streams HLS). They are told apart
+   * by the id inside the poster's address, which is also in the playlist's address; the qualities are filled in by
+   * the background once it has seen that playlist.
+   */
+  function collectTwitterHls() {
+    if (!IS_TW) return [];
+    const out = [];
+    const seen = new Set();
+    for (const el of document.querySelectorAll('video[poster]')) {
+      const id = el.poster.match(/\/(?:amplify|ext_tw)_video_thumb\/(\d+)\//)?.[1];
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      if ([...twItems.values()].some((it) => (it.thumb || '').includes('/' + id + '/'))) continue;
+      const info = twImageInfo(el, el.poster) || { title: '', account: '' };
+      const keys = ['tw-hls:' + id, normKey(el.poster)];
+      badgeCandidates.push({ el, keys, quick: true, kind: 'video' });
+      out.push({
+        key: 'tw-hls:' + id,
+        source: 'site',
+        title: info.title,
+        account: info.account,
+        thumb: el.poster,
+        w: el.videoWidth || 0,
+        h: el.videoHeight || 0,
+        duration: el.duration > 0 && isFinite(el.duration) ? el.duration : 0,
+        siteMain: true,
+        sig: sig(el),
+        keys,
+        qualities: [],
+      });
+    }
+    return out;
+  }
+
   function ytCurrentId() {
     try {
       const u = new URL(location.href);
@@ -499,7 +534,7 @@
     badgeCandidates = [];
     const images = collectImages();
     const videos = collectVideos();
-    const site = [...collectTwitter(), ...collectCapture()];
+    const site = [...collectTwitter(), ...collectTwitterHls(), ...collectCapture()];
     const keys = [...new Set(badgeCandidates.flatMap((c) => c.keys))];
     const payload = { type: 'scan', pageUrl: location.href, title: cleanTitle(), images, videos, site, keys };
     const s = JSON.stringify(payload);

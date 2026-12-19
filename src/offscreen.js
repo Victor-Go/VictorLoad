@@ -1,7 +1,7 @@
 // Offscreen document: downloads HLS segments (AES-128 and fMP4 init segments supported),
 // merges them into one Blob and hands it back to the background for download
 import { parseM3U8, EXTERNAL_AUDIO_ERROR } from './hlsparse.js';
-import { flattenFragmentedMp4 } from './mp4flat.js';
+import { flattenFragmentedMp4, mergeFragmentedMp4 } from './mp4flat.js';
 
 const blobUrls = new Map();
 const jobs = new Map(); // survives service worker restarts for as long as this document is alive
@@ -49,7 +49,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, respond) => {
     else if (job) sendResult(msg.jobId, { type: 'hls-progress', pct: job.pct });
     else {
       jobs.set(msg.jobId, { pct: 0 });
-      run(msg.jobId, msg.url);
+      run(msg.jobId, msg.url, msg.audioUrl || '');
     }
   }
   if (msg.type === 'revoke') {
@@ -112,7 +112,64 @@ export async function tsToMp4(segments) {
   return new Blob(flattenFragmentedMp4(init, frags), { type: 'video/mp4' });
 }
 
-async function run(jobId, url) {
+/** Downloads (and decrypts) every segment of a media playlist; `tick()` is called once per finished segment */
+async function fetchSegments(pl, tick) {
+  const keyCache = new Map();
+  const getKey = async (k) => {
+    if (!keyCache.has(k.uri)) {
+      keyCache.set(
+        k.uri,
+        fetchRetry(k.uri)
+          .then((r) => r.arrayBuffer())
+          .then((b) => crypto.subtle.importKey('raw', b, 'AES-CBC', false, ['decrypt'])),
+      );
+    }
+    return keyCache.get(k.uri);
+  };
+  const total = pl.segs.length;
+  const results = new Array(total);
+  let next = 0;
+  const worker = async () => {
+    while (true) {
+      const i = next++;
+      if (i >= total) return;
+      const s = pl.segs[i];
+      const init = s.range ? { headers: { Range: `bytes=${s.range.start}-${s.range.end}` } } : undefined;
+      const r = await fetchRetry(s.url, init);
+      if (s.key) {
+        const buf = await r.arrayBuffer();
+        const key = await getKey(s.key);
+        const iv = s.key.iv ? hexToBytes(s.key.iv) : ivFromSeq(s.seq);
+        results[i] = new Blob([await crypto.subtle.decrypt({ name: 'AES-CBC', iv }, key, buf)]);
+      } else {
+        results[i] = await r.blob();
+      }
+      tick();
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(6, total) }, worker));
+  return results;
+}
+
+const bytesOf = async (blob) => new Uint8Array(await blob.arrayBuffer());
+
+/** Video and audio playlists that ship as separate fMP4 streams (X): one standard MP4 with both */
+async function downloadSplit(videoPl, audioPl, tick) {
+  if (audioPl.master || audioPl.unsupported || !audioPl.segs.length || !audioPl.map || !videoPl.map) {
+    throw new Error(EXTERNAL_AUDIO_ERROR);
+  }
+  const [vInit, aInit] = await Promise.all([fetchRetry(videoPl.map.url), fetchRetry(audioPl.map.url)]);
+  const [vSegs, aSegs] = await Promise.all([fetchSegments(videoPl, tick), fetchSegments(audioPl, tick)]);
+  const parts = mergeFragmentedMp4(
+    new Uint8Array(await vInit.arrayBuffer()),
+    await Promise.all(vSegs.map(bytesOf)),
+    new Uint8Array(await aInit.arrayBuffer()),
+    await Promise.all(aSegs.map(bytesOf)),
+  );
+  return new Blob(parts, { type: 'video/mp4' });
+}
+
+async function run(jobId, url, audioUrl = '') {
   const send = (m) => {
     const job = jobs.get(jobId);
     if (job) {
@@ -136,52 +193,33 @@ async function run(jobId, url) {
     if (pl.unsupported) throw new Error('不支持的加密方式：' + pl.unsupported);
     if (!pl.segs.length) throw new Error('没有分片');
 
-    const keyCache = new Map();
-    const getKey = async (k) => {
-      if (!keyCache.has(k.uri)) {
-        keyCache.set(
-          k.uri,
-          fetchRetry(k.uri)
-            .then((r) => r.arrayBuffer())
-            .then((b) => crypto.subtle.importKey('raw', b, 'AES-CBC', false, ['decrypt'])),
-        );
+    let lastPct = -1;
+    let done = 0;
+    const total = pl.segs.length;
+    let grand = total;
+    const tick = () => {
+      done++;
+      const pct = Math.floor((done / grand) * 100);
+      if (pct !== lastPct) {
+        lastPct = pct;
+        send({ type: 'hls-progress', pct });
       }
-      return keyCache.get(k.uri);
     };
+
+    if (audioUrl) {
+      const audioPl = parseM3U8(await (await fetchRetry(audioUrl)).text(), audioUrl);
+      grand += audioPl.segs?.length || 0; // one progress bar for both streams
+      const blob = await downloadSplit(pl, audioPl, tick);
+      const blobUrl = URL.createObjectURL(blob);
+      blobUrls.set(jobId, blobUrl);
+      send({ type: 'hls-done', blobUrl, ext: 'mp4', first: 0 });
+      return;
+    }
 
     const parts = [];
     if (pl.map) parts.push(await (await fetchRetry(pl.map.url)).blob());
     const first = parts.length;
-    const total = pl.segs.length;
-    const results = new Array(total);
-    let next = 0;
-    let done = 0;
-    let lastPct = -1;
-
-    const worker = async () => {
-      while (true) {
-        const i = next++;
-        if (i >= total) return;
-        const s = pl.segs[i];
-        const init = s.range ? { headers: { Range: `bytes=${s.range.start}-${s.range.end}` } } : undefined;
-        const r = await fetchRetry(s.url, init);
-        if (s.key) {
-          const buf = await r.arrayBuffer();
-          const key = await getKey(s.key);
-          const iv = s.key.iv ? hexToBytes(s.key.iv) : ivFromSeq(s.seq);
-          results[i] = new Blob([await crypto.subtle.decrypt({ name: 'AES-CBC', iv }, key, buf)]);
-        } else {
-          results[i] = await r.blob();
-        }
-        done++;
-        const pct = Math.floor((done / total) * 100);
-        if (pct !== lastPct) {
-          lastPct = pct;
-          send({ type: 'hls-progress', pct });
-        }
-      }
-    };
-    await Promise.all(Array.from({ length: Math.min(6, total) }, worker));
+    const results = await fetchSegments(pl, tick);
 
     parts.push(...results);
     let ext = pl.map ? 'mp4' : 'ts';

@@ -38,6 +38,7 @@ export function parseM3U8(text, base) {
       while (j < lines.length && lines[j].startsWith('#')) j++;
       if (!lines[j]) continue;
       const res = (a.RESOLUTION || '').split('x').map(Number);
+      const aud = audio.find((r) => r.group === a.AUDIO && r.url);
       variants.push({
         url: resolveUrl(base, lines[j]),
         bandwidth: +a['AVERAGE-BANDWIDTH'] || +a.BANDWIDTH || 0,
@@ -45,7 +46,8 @@ export function parseM3U8(text, base) {
         h: res[1] || 0,
         codecs: a.CODECS || '',
         // Keep this on each variant: downloading its URL alone would lose the audio association.
-        externalAudio: audio.some((r) => r.group === a.AUDIO && r.url),
+        externalAudio: !!aud,
+        audioUrl: aud ? aud.url : '',
       });
     }
     return { master: true, variants };
