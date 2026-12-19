@@ -4,6 +4,12 @@ All notable changes to VictorLoad are listed here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [1.0.13]
+
+### Fixed
+
+- X videos were no longer found: X now streams most tweet videos as HLS (video and audio in separate fMP4 streams) and no longer lists mp4 files in its API data, so the list stayed empty. The playlist the player loads is now picked up, matched to its tweet through the poster image, and offered per quality; the video and audio streams are downloaded and joined into one standard MP4.
+
 ## [1.0.12]
 
 ### Added

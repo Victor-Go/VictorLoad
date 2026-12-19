@@ -56,7 +56,7 @@ function persist() {
   persistTimer = setTimeout(() => {
     const out = {};
     for (const [id, t] of tabs) {
-      out[id] = { pageUrl: t.pageUrl, title: t.title, net: t.net, site: t.site };
+      out[id] = { pageUrl: t.pageUrl, title: t.title, net: t.net, site: t.site, twHls: t.twHls };
     }
     // Losing this only costs the sniffed list after a service worker restart; the next scan rebuilds it
     chrome.storage.session
@@ -150,6 +150,14 @@ function buildState(tabId) {
   const videoKeyByQuality = new Map(); // quality url key -> video key
 
   const addVideo = (v) => {
+    // X videos that the page's API data did not offer as mp4: the qualities come from the sniffed HLS playlist
+    const hlsId = /^tw-hls:(\d+)$/.exec(v.key || '')?.[1];
+    if (hlsId) {
+      const qualities = t.twHls?.[hlsId]?.qualities;
+      if (!qualities?.length) return;
+      const top = qualities.reduce((a, b) => (b.height > a.height ? b : a), qualities[0]);
+      v = { ...v, qualities, w: v.w || top.w || 0, h: v.h || top.height || 0 };
+    }
     const qs = v.qualities || [];
     const key = v.key || (qs[0] ? 'v:' + qKey(qs[0]) : null);
     if (!key) return;
@@ -538,6 +546,12 @@ async function handleNet(d) {
     !isSegment &&
     (ct.startsWith('video/') || (d.type === 'media' && /\.(mp4|webm|m4v|mov|flv|mkv)$/.test(path)));
   if (!isHls && !isVideo) return;
+  if (isHls && siteOf(t.pageUrl) === 'twitter') {
+    // X plays HLS (fMP4, audio apart) and no longer lists mp4 files for most videos: remember the master playlist
+    const m = /^https:\/\/video\.twimg\.com\/(?:amplify|ext_tw)_video\/(\d+)\/pl\/[^/]+\.m3u8/.exec(d.url);
+    if (m) await rememberTwitterHls(d.tabId, t, m[1], d.url);
+    return;
+  }
   if (hasVideoExtractor(t.pageUrl)) return;
   if (isVideo && size && size < 80 * 1024) return;
 
@@ -660,6 +674,44 @@ async function allowReferer(url, ref) {
   } catch (e) {
     console.warn('[VictorLoad] could not set the Referer rule for', host, e);
   }
+}
+
+const TW_HLS_MAX = 200;
+
+/** The qualities of an X video's master playlist: one per picture size, each paired with the matching audio stream */
+async function rememberTwitterHls(tabId, t, id, url) {
+  t.twHls ||= {};
+  if (t.twHls[id]) return;
+  const ids = Object.keys(t.twHls);
+  if (ids.length >= TW_HLS_MAX) delete t.twHls[ids[0]];
+  const entry = { url, qualities: [] };
+  t.twHls[id] = entry;
+  try {
+    const r = await fetch(url);
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const p = parseM3U8(await r.text(), url);
+    if (!p.master) return;
+    const seen = new Set();
+    entry.qualities = p.variants
+      .filter((v) => v.url && !seen.has(v.url) && seen.add(v.url))
+      .map((v) => ({
+        label: v.h ? `${v.h}p` : `${Math.round(v.bandwidth / 1000)}kbps`,
+        height: v.h,
+        w: v.w,
+        bandwidth: v.bandwidth,
+        url: v.url,
+        audioUrl: v.audioUrl,
+        ext: 'mp4',
+        type: 'hls',
+        error: v.externalAudio && !v.audioUrl ? EXTERNAL_AUDIO_ERROR : '',
+      }))
+      .sort((a, b) => b.height - a.height || b.bandwidth - a.bandwidth);
+  } catch (e) {
+    delete t.twHls[id]; // try again the next time the player asks for it
+    console.warn('[VictorLoad] could not read the X playlist', url, e);
+    return;
+  }
+  schedule(tabId);
 }
 
 async function enrichHls(tabId, key, url, ref) {
@@ -1156,7 +1208,15 @@ async function downloadOne(S, host, pageUrl, item, qi, tabId, tabTitle, force, c
     const name = `${dir}${base}.${q.ext || 'ts'}`;
     emit({ type: 'dl', id, state: 'queued' });
     const jobId = uid();
-    jobs.set(jobId, { itemId: id, url: q.url, ref: q.ref || '', filename: name, record, state: 'queued' });
+    jobs.set(jobId, {
+      itemId: id,
+      url: q.url,
+      audioUrl: q.audioUrl || '',
+      ref: q.ref || '',
+      filename: name,
+      record,
+      state: 'queued',
+    });
     try {
       await saveHlsJobs();
     } catch (e) {
@@ -1576,7 +1636,7 @@ function wakeHls() {
         await allowReferer(j.url, j.ref);
         emit({ type: 'dl', id: j.itemId, state: 'progress', pct: 0 });
         // Idempotent in offscreen.js: reattaches to a running job or replays its completed result.
-        await chrome.runtime.sendMessage({ target: 'offscreen', type: 'hls-start', jobId, url: j.url });
+        await chrome.runtime.sendMessage({ target: 'offscreen', type: 'hls-start', jobId, url: j.url, audioUrl: j.audioUrl || '' });
       } catch (e) {
         await failHls(jobId, String(e.message || e));
       }
