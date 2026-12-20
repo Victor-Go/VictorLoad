@@ -28,15 +28,19 @@
       return;
     }
     let c = ctx;
-    if (o.rest_id && o.legacy && (o.legacy.full_text !== undefined || o.legacy.extended_entities)) {
+    // A tweet. X moved the text from legacy.full_text to details.full_text and the media from
+    // legacy.extended_entities to media_entities2, so both layouts are recognised.
+    const text = o.details?.full_text ?? o.legacy?.full_text;
+    const hasMedia = !!(o.legacy?.extended_entities || o.media_entities2);
+    if (o.rest_id && (o.legacy || o.details) && (text !== undefined || hasMedia)) {
       const user = o.core?.user_results?.result;
       c = {
         tweetId: o.rest_id,
-        text: o.legacy.full_text || '',
+        text: text || '',
         user: user?.core?.screen_name || user?.legacy?.screen_name || '',
       };
       // Names the tweet's images (videos carry their own copy)
-      if (o.legacy.extended_entities) postTweet(c);
+      if (hasMedia) postTweet(c);
     }
     if (o.video_info && Array.isArray(o.video_info.variants) && o.media_url_https) {
       const variants = o.video_info.variants

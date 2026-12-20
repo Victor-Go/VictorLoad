@@ -4,6 +4,14 @@ All notable changes to VictorLoad are listed here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [1.0.14]
+
+### Fixed
+
+- X videos were found only now and then: X moved a tweet's text and media to new fields, so the extension could no longer tell which tweet a video belongs to, and it then matched the video to the page by its poster picture, whose address X now often spells without `.jpg`. Both layouts are read now and the poster comparison ignores the file extension.
+- No download arrow on a picture opened in X's photo viewer when the page behind it shows the same picture: the arrow went on the hidden copy. Every copy gets one now, and the covered one stays hidden.
+- The arrow is placed on the drawn picture when it is letterboxed inside a larger box, and X's pictures are recognised as main pictures again after X dropped most `data-testid` attributes.
+
 ## [1.0.13]
 
 ### Fixed
