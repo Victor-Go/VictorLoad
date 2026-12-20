@@ -118,7 +118,14 @@
   function twitterSiteMain(img, url) {
     if (!IS_TW) return undefined;
     if (/profile_images|\/emoji\/|hashflags|profile_banners|ad_img|\/semantic_core_img\//.test(url)) return false;
-    if (img.closest('[data-testid="tweetPhoto"], [data-testid="swipe-to-dismiss"]')) return true;
+    // X dropped most data-testid attributes: a tweet's media sits in an element whose id ends in -attachments,
+    // and the photo viewer is a modal dialog
+    if (
+      img.closest(
+        '[data-testid="tweetPhoto"], [data-testid="swipe-to-dismiss"], [id$="-attachments"], [role="dialog"][data-slot="xds-modal-surface"]',
+      )
+    )
+      return true;
     if (img.closest('[data-testid^="UserAvatar"], [data-testid="Tweet-User-Avatar"]')) return false;
     return undefined;
   }
@@ -191,7 +198,11 @@
     const seen = new Set();
     const push = (el, thumb, full, extra) => {
       if (out.length >= MAX_IMG) return;
-      if (!full || seen.has(full)) return;
+      if (!full) return;
+      // The same picture twice: on X the photo viewer shows what the page behind it already has, and the arrow
+      // has to sit on the one in front. Elsewhere only the first copy counts.
+      const dup = seen.has(full);
+      if (dup && !IS_TW) return;
       if (full.startsWith('data:') && full.length < 3000) return;
       if (/^(blob:|about:|javascript:)/.test(full)) return;
       seen.add(full);
@@ -204,20 +215,22 @@
         siteMain !== true &&
         !!el.closest('nav,header,footer,aside,[role="navigation"],[role="banner"],[role="contentinfo"]');
       const tweet = IS_TW ? twImageInfo(el, url) : null;
-      out.push({
-        ...(tweet ? { ...tweet, source: 'site' } : {}),
-        url,
-        thumb: thumb || url,
-        w: 0,
-        h: 0,
-        rw: Math.round(r.width),
-        rh: Math.round(r.height),
-        sig: sig(el),
-        inChrome,
-        siteMain,
-        keys,
-        ...extra,
-      });
+      if (!dup) {
+        out.push({
+          ...(tweet ? { ...tweet, source: 'site' } : {}),
+          url,
+          thumb: thumb || url,
+          w: 0,
+          h: 0,
+          rw: Math.round(r.width),
+          rh: Math.round(r.height),
+          sig: sig(el),
+          inChrome,
+          siteMain,
+          keys,
+          ...extra,
+        });
+      }
       // The still frame of an X video (media grid, search results) stands for the video: tie it to the video's
       // keys so the check shows once the video is downloaded and the arrow downloads the video, not the jpg.
       let badgeKeys = keys;
@@ -384,11 +397,13 @@
       const m = href.match(/\/status\/(\d+)/);
       if (m && !ids.get(m[1])) ids.set(m[1], accountOf(statusOf(href)?.[1]));
     }
+    // The poster's address is not always spelled like the API's thumbnail (X drops the .jpg and adds ?format=webp)
+    const bare = (u) => normKey(u).replace(/\.(jpe?g|png|webp)$/i, '');
     const posters = new Map();
-    for (const v of document.querySelectorAll('video[poster]')) posters.set(normKey(v.poster), v);
+    for (const v of document.querySelectorAll('video[poster]')) posters.set(bare(v.poster), v);
     const out = [];
     for (const it of twItems.values()) {
-      const tk = normKey(it.thumb);
+      const tk = bare(it.thumb);
       const present = (it.tweetId && ids.has(it.tweetId)) || posters.has(tk);
       if (!present) continue;
       const vs = [...it.variants].sort((a, b) => b.bitrate - a.bitrate);
@@ -401,7 +416,7 @@
         bitrate: v.bitrate,
       }));
       const el = posters.get(tk);
-      const keys = ['tw-vid:' + it.id, tk];
+      const keys = ['tw-vid:' + it.id, normKey(it.thumb), tk];
       if (el) badgeCandidates.push({ el, keys, quick: true, kind: 'video' });
       out.push({
         key: 'tw-vid:' + it.id,
@@ -815,9 +830,27 @@
     return { left, top, right, bottom };
   }
 
+  /**
+   * Where the picture itself is drawn. A picture that fills its box with object-fit: contain (X's photo viewer) is
+   * letterboxed inside it, and the box is far larger than what the user sees: a badge on the box's corner lands on
+   * the viewer's toolbar instead of on the picture.
+   */
+  function pictureRect(el, r) {
+    if (el.tagName !== 'IMG' || !el.naturalWidth || !el.naturalHeight || !r.width || !r.height) return r;
+    const fit = getComputedStyle(el).objectFit;
+    if (fit !== 'contain' && fit !== 'scale-down') return r;
+    let scale = Math.min(r.width / el.naturalWidth, r.height / el.naturalHeight);
+    if (fit === 'scale-down') scale = Math.min(scale, 1);
+    const width = el.naturalWidth * scale;
+    const height = el.naturalHeight * scale;
+    const left = r.left + (r.width - width) / 2;
+    const top = r.top + (r.height - height) / 2;
+    return { left, top, right: left + width, bottom: top + height, width, height };
+  }
+
   function positionBadges() {
     for (const b of badges) {
-      const r = b.el.getBoundingClientRect();
+      const r = pictureRect(b.el, b.el.getBoundingClientRect());
       const min = b.mode === 'dl' ? 120 : 24; // arrows only on content-sized elements, never on small icons
       let vis =
         b.el.isConnected &&

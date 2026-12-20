@@ -16,7 +16,10 @@ class El {
     const names = () => this.className.split(' ').filter(Boolean);
     this.classList = {
       add: (c) => void (this.className = [...new Set([...names(), c])].join(' ')),
-      remove: (c) => void (this.className = names().filter((x) => x !== c).join(' ')),
+      remove: (c) =>
+        void (this.className = names()
+          .filter((x) => x !== c)
+          .join(' ')),
       contains: (c) => names().includes(c),
       [Symbol.iterator]: () => names()[Symbol.iterator](),
     };
@@ -69,7 +72,7 @@ function picture(top = 100) {
 }
 
 /** Runs content.js in its own context. `reply(msg)` answers its messages; { lastError } makes one fail. */
-function page({ settings = {}, reply = () => ({}) } = {}) {
+function page({ settings = {}, reply = () => ({}), images, hit, objectFit, host = 'example.com' } = {}) {
   const sent = [];
   const intervals = [];
   let now = 1000;
@@ -78,13 +81,13 @@ function page({ settings = {}, reply = () => ({}) } = {}) {
   const document = {
     title: 'P',
     baseURI: 'https://example.com/',
-    images: [img],
+    images: images || [img],
     visibilityState: 'visible',
     documentElement: html,
     body: null,
     querySelectorAll: () => [],
     createElement: (t) => new El(t),
-    elementFromPoint: () => document.images[0] || null,
+    elementFromPoint: hit || (() => document.images[0] || null),
     addEventListener() {},
   };
   const runtime = {
@@ -107,11 +110,11 @@ function page({ settings = {}, reply = () => ({}) } = {}) {
   const ctx = vm.createContext({
     URL,
     document,
-    location: { hostname: 'example.com', href: 'https://example.com/' },
+    location: { hostname: host, href: `https://${host}/` },
     innerWidth: 1000,
     innerHeight: 800,
     Date: { now: () => now },
-    getComputedStyle: () => ({ position: 'static', overflowX: 'visible', overflowY: 'visible' }),
+    getComputedStyle: () => ({ position: 'static', overflowX: 'visible', overflowY: 'visible', objectFit }),
     MutationObserver: Observer,
     ResizeObserver: Observer,
     addEventListener() {},
@@ -289,4 +292,41 @@ test('a restarted service worker asks the frame to report again, then downloads'
   } finally {
     console.info = info;
   }
+});
+
+test('in a photo viewer the arrow sits on the picture, not on the corner of the box the picture is centred in', () => {
+  // The <img> fills the whole viewer (object-fit: contain) but the 400x800 picture is drawn in its middle; the
+  // viewer's toolbar covers the bottom of the box.
+  const img = new El('img', { left: 0, top: 0, width: 1000, height: 800 });
+  img.currentSrc = img.attrs.src = 'https://example.com/big.jpg';
+  Object.assign(img, { naturalWidth: 400, naturalHeight: 800, srcset: '' });
+  const toolbar = new El('div');
+  const hit = (x, y) => (x >= 300 && x <= 700 ? img : toolbar);
+  const p = page({ images: [img], hit, objectFit: 'contain' });
+  p.pass(500);
+  const arrow = p.arrow();
+  assert.equal(arrow.style.display, 'flex');
+  const [x, y] = arrow.style.transform.match(/-?\d+/g).map(Number);
+  assert.ok(x >= 300 && x + 15 <= 700, `the arrow is over the picture (x=${x})`);
+  assert.ok(y + 15 <= 800);
+});
+
+test("on X the arrow also goes on the photo viewer's copy of a picture the page behind it already shows", () => {
+  const src = 'https://pbs.twimg.com/media/ABC?format=jpg&name=medium';
+  const make = (left) => {
+    const img = new El('img', { left, top: 100, width: 400, height: 300 });
+    img.currentSrc = img.attrs.src = src;
+    Object.assign(img, { naturalWidth: 400, naturalHeight: 300, srcset: '' });
+    return img;
+  };
+  const behind = make(0);
+  const viewer = make(500);
+  const p = page({ images: [behind, viewer], hit: () => viewer, host: 'x.com' });
+  p.pass(500);
+  const arrows = p.html.children[0].shadow.children[0].children.filter((n) => n.classList.contains('dl'));
+  const visible = arrows.filter((n) => n.style.display === 'flex');
+  assert.equal(arrows.length, 2);
+  assert.equal(visible.length, 1, 'only the arrow on the picture in front shows');
+  const [x] = visible[0].style.transform.match(/-?\d+/g).map(Number);
+  assert.ok(x > 500, `the visible arrow is on the viewer's picture (x=${x})`);
 });
