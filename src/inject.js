@@ -6,20 +6,36 @@
 
   const API = /\/graphql\/|\/i\/api\/|\/1\.1\/|\/2\/timeline/;
   const sent = new Set();
+  // Everything handed to content.js so far. content.js starts listening at document_idle, later than this script,
+  // so anything posted before that would be lost: it asks for a replay when it starts and on every rescan.
+  const posted = new Map();
+  const POSTED_MAX = 3000;
+
+  function emit(k, msg) {
+    posted.delete(k);
+    posted.set(k, msg);
+    if (posted.size > POSTED_MAX) posted.delete(posted.keys().next().value);
+    window.postMessage(msg, '*');
+  }
 
   function post(item) {
     const k = item.id + ':' + item.variants.length;
     if (sent.has(k)) return;
     sent.add(k);
-    window.postMessage({ __victorload: 1, kind: 'tw-video', item }, '*');
+    emit(k, { __victorload: 1, kind: 'tw-video', item });
   }
 
   function postTweet({ tweetId, user, text }) {
     const k = 'tweet:' + tweetId;
     if (sent.has(k)) return;
     sent.add(k);
-    window.postMessage({ __victorload: 1, kind: 'tw-tweet', tweet: { id: tweetId, user, text } }, '*');
+    emit(k, { __victorload: 1, kind: 'tw-tweet', tweet: { id: tweetId, user, text } });
   }
+
+  window.addEventListener('message', (e) => {
+    if (e.source !== window || !e.data || e.data.__victorloadCmd !== 1 || e.data.cmd !== 'tw-replay') return;
+    for (const msg of posted.values()) window.postMessage(msg, '*');
+  });
 
   function walk(o, ctx, depth) {
     if (!o || typeof o !== 'object' || depth > 40) return;

@@ -955,6 +955,7 @@
       queueScan(20);
       // Ask the MAIN-world capture script (YouTube only) to resend its status
       window.postMessage({ __victorloadCmd: 1, cmd: 'status' }, '*');
+      replayTwitter();
     } else if (msg?.type === 'cap-save') {
       // auto: buffer the missing parts first, then save; otherwise save what is captured right now
       window.postMessage(
@@ -1029,6 +1030,12 @@
       queueScan(300);
     }
   }, 700);
+
+  // inject.js (X only) posted what it read from the page's API responses before this script was listening: ask again
+  function replayTwitter() {
+    if (IS_TW) window.postMessage({ __victorloadCmd: 1, cmd: 'tw-replay' }, '*');
+  }
+  replayTwitter();
 
   queueScan(50);
 })();

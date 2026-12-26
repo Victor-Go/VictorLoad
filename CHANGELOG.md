@@ -4,6 +4,14 @@ All notable changes to VictorLoad are listed here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
+## [1.0.15]
+
+### Fixed
+
+- The blue arrow on an X video did nothing now and then: when the background worker was woken by the video's own playlist request it did not yet know the page was X, filed the playlist as an ordinary stream, and the player never asks for it again. The playlist's address is enough to recognise it now, and a playlist that could not be read no longer blocks the next try.
+- X videos listed in the page's API data could be missing: the page script read them before the extension's page script was listening, and they were never sent again. They are sent again when the extension starts and on every rescan.
+- YouTube downloads in a new tab failed now and then: the tab was brought to the front for a fixed 0.4 s and the player sometimes had not started by then, so the hidden tab never played. It now stays in front until the video plays (12 s at most).
+
 ## [1.0.14]
 
 ### Fixed
