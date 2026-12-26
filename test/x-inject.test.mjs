@@ -6,10 +6,12 @@ import vm from 'node:vm';
 const source = readFileSync(new URL('../src/inject.js', import.meta.url), 'utf8');
 
 // Runs inject.js in a fake page whose fetch answers with `body`, and returns what it posted to the content script
-async function postedFor(body) {
+async function postedFor(body, afterwards) {
   const posted = [];
+  const listeners = [];
   const win = {
     postMessage: (m) => posted.push(m),
+    addEventListener: (type, fn) => listeners.push([type, fn]),
     fetch: async () => new Response(JSON.stringify(body)),
   };
   win.window = win;
@@ -18,6 +20,17 @@ async function postedFor(body) {
   vm.runInNewContext(source, win);
   await win.fetch('https://x.com/i/api/graphql/abc/TweetDetail');
   await new Promise((r) => setTimeout(r, 10));
+  if (afterwards)
+    afterwards({
+      win,
+      posted,
+      ask: () =>
+        listeners
+          .filter(([t]) => t === 'message')
+          .forEach(([, fn]) =>
+            fn({ source: vm.runInContext('window', win), data: { __victorloadCmd: 1, cmd: 'tw-replay' } }),
+          ),
+    });
   return JSON.parse(JSON.stringify(posted)); // out of the fake page's realm, so deepEqual can compare it
 }
 
@@ -79,4 +92,24 @@ test('the older tweet layout (legacy.full_text, legacy.extended_entities) keeps 
   const video = posted.find((m) => m.kind === 'tw-video').item;
   assert.equal(video.tweetId, '200');
   assert.equal(video.text, 'old layout');
+});
+
+test('what was posted before content.js was listening is posted again when it asks', async () => {
+  const body = {
+    result: {
+      rest_id: '300',
+      core: { user_results: user },
+      details: { full_text: 'early' },
+      legacy: {},
+      media_entities2: [media('888')],
+    },
+  };
+  let before = 0;
+  const posted = await postedFor(body, ({ posted: p, ask }) => {
+    before = p.length;
+    ask();
+  });
+  assert.ok(before >= 2);
+  assert.equal(posted.length, before * 2, 'every message came once more');
+  assert.equal(posted.filter((m) => m.kind === 'tw-video').length, 2);
 });

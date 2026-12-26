@@ -546,12 +546,15 @@ async function handleNet(d) {
     !isSegment &&
     (ct.startsWith('video/') || (d.type === 'media' && /\.(mp4|webm|m4v|mov|flv|mkv)$/.test(path)));
   if (!isHls && !isVideo) return;
-  if (isHls && siteOf(t.pageUrl) === 'twitter') {
-    // X plays HLS (fMP4, audio apart) and no longer lists mp4 files for most videos: remember the master playlist
-    const m = /^https:\/\/video\.twimg\.com\/(?:amplify|ext_tw)_video\/(\d+)\/pl\/[^/]+\.m3u8/.exec(d.url);
-    if (m) await rememberTwitterHls(d.tabId, t, m[1], d.url);
+  // X plays HLS (fMP4, audio apart) and no longer lists mp4 files for most videos: remember the master playlist.
+  // The address alone says it is X's: the page address may not be known yet (the worker was just woken by this very
+  // request), and the player asks for a master playlist only once.
+  const twPl = isHls && /^https:\/\/video\.twimg\.com\/(?:amplify|ext_tw)_video\/(\d+)\/pl\/[^/]+\.m3u8/.exec(d.url);
+  if (twPl) {
+    await rememberTwitterHls(d.tabId, t, twPl[1], d.url);
     return;
   }
+  if (isHls && siteOf(t.pageUrl) === 'twitter') return;
   if (hasVideoExtractor(t.pageUrl)) return;
   if (isVideo && size && size < 80 * 1024) return;
 
@@ -690,7 +693,10 @@ async function rememberTwitterHls(tabId, t, id, url) {
     const r = await fetch(url);
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const p = parseM3U8(await r.text(), url);
-    if (!p.master) return;
+    if (!p.master) {
+      delete t.twHls[id]; // not a master playlist: do not let an empty entry block the next try
+      return;
+    }
     const seen = new Set();
     entry.qualities = p.variants
       .filter((v) => v.url && !seen.has(v.url) && seen.add(v.url))
@@ -890,7 +896,9 @@ function isDlUrl(u) {
 }
 // The download tab is shown once the page has loaded (Chrome limits what a page that was never visible may play),
 // for this long, and then the tab you were on comes back
-const DL_FOCUS_MS = 400;
+const DL_FOCUS_MS = 400; // at least this long
+const DL_FOCUS_MAX_MS = 12000; // and at most this long when the player is slow to start
+const DL_FOCUS_POLL_MS = 250;
 const DL_LOAD_WAIT_MS = 20000; // how long to wait for the page to load before showing the tab anyway
 
 function waitTabLoaded(tabId, ms) {
@@ -907,6 +915,32 @@ function waitTabLoaded(tabId, ms) {
     chrome.tabs.onUpdated.addListener(onUpdated);
     chrome.tabs.get(tabId).then((t) => t?.status === 'complete' && done(), done);
   });
+}
+/** Whether the player in a tab has started playing (a hidden tab that never started playing stays at 0 s) */
+async function tabIsPlaying(tabId) {
+  try {
+    const [r] = await chrome.scripting.executeScript({
+      target: { tabId },
+      world: 'MAIN',
+      func: () => {
+        const v = document.querySelector('video');
+        return !!v && !v.paused && v.currentTime > 0.3 && v.readyState >= 3;
+      },
+    });
+    return r?.result === true;
+  } catch {
+    // The tab is gone or cannot be scripted: do not hold it in front for that
+    return true;
+  }
+}
+/** Keep the download tab in front until its player runs, so that the page does not freeze before it ever played */
+async function waitTabPlaying(tabId) {
+  const t0 = Date.now();
+  await new Promise((r) => setTimeout(r, DL_FOCUS_MS));
+  while (Date.now() - t0 < DL_FOCUS_MAX_MS) {
+    if (await tabIsPlaying(tabId)) return;
+    await new Promise((r) => setTimeout(r, DL_FOCUS_POLL_MS));
+  }
 }
 const dlTabs = new Map(); // item id -> { tabId, srcTabId }
 const dlWatchdogs = new Map(); // item id -> timer that gives up on a tab that never reports
@@ -1012,7 +1046,7 @@ async function downloadInTab(srcTabId, item, q, base, record, force) {
       // Keep the tab the download was started from
     }
     await chrome.tabs.update(tab.id, { active: true }).catch(() => {});
-    await new Promise((r) => setTimeout(r, DL_FOCUS_MS));
+    await waitTabPlaying(tab.id);
     chrome.tabs.update(back, { active: true }).catch(() => {
       // The tab you were on was closed meanwhile: leave the new tab in front
     });
